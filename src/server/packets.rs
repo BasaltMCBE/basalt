@@ -1757,6 +1757,7 @@ impl Server {
                         reported_error: false,
                         violations_logged: 0,
                         pack_chunks: 0,
+                        join_progress: Instant::now(),
                         pack_queue: VecDeque::new(),
                     },
                 );

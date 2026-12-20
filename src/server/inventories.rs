@@ -148,7 +148,7 @@ impl Server {
         }
         // Écran d'échange resté ouvert chez nous alors que le jeu demande l'inventaire : il est
         // fermé de son côté. On l'oublie, et ce qui restait devant le villageois revient au sac.
-        let mut resend = false;
+        let mut back: Vec<inventory::ItemStack> = Vec::new();
         if let Some(c) = self
             .clients
             .get_mut(addr)
@@ -160,13 +160,13 @@ impl Server {
                 let left = c.inv.craft.slots[i];
                 if !left.is_empty() {
                     c.inv.craft.slots[i] = inventory::ItemStack::EMPTY;
-                    c.inv.add(left.id, left.count as u32);
-                    resend = true;
+                    back.push(left);
                 }
             }
         }
-        if resend {
-            self.send_inventory(addr);
+        // (rendus tels quels ; sac plein : à ses pieds)
+        for stack in back {
+            self.give_or_drop(addr, stack);
         }
         // Tout autre écran resté ouvert chez nous (coffre refusé par le jeu…) : oublié aussi
         self.forget_stale_screen(addr);
@@ -313,7 +313,7 @@ impl Server {
                 self.fire("InventoryCloseEvent", fields);
             }
         }
-        let mut resend = false;
+        let mut back: Vec<inventory::ItemStack> = Vec::new();
         let mut cursor = false;
         if let Some(c) = self.clients.get_mut(addr) {
             c.inv.open_window = 0;
@@ -333,22 +333,20 @@ impl Server {
             let held = c.inv.cursor.slots[0];
             if !held.is_empty() {
                 c.inv.cursor.slots[0] = inventory::ItemStack::EMPTY;
-                c.inv.add_kind(held, held.count as u32);
-                resend = true;
+                back.push(held);
                 cursor = true;
             }
             // Ce qui reste dans la grille de fabrication ou dans un atelier retourne dans le sac
-            for i in 0..c.inv.craft.slots.len() {
-                let left = c.inv.craft.slots[i];
-                if !left.is_empty() {
-                    c.inv.craft.slots[i] = inventory::ItemStack::EMPTY;
-                    c.inv.add_kind(left, left.count as u32);
-                    resend = true;
+            for slot in c.inv.craft.slots.iter_mut() {
+                if !slot.is_empty() {
+                    back.push(std::mem::replace(slot, inventory::ItemStack::EMPTY));
                 }
             }
         }
-        if resend {
-            self.send_inventory(addr);
+        // (sac plein : le reste tombe aux pieds du joueur, comme dans le jeu, au lieu de
+        // disparaître)
+        for stack in back {
+            self.give_or_drop(addr, stack);
         }
         // Ce que tenait la souris est retourné dans le sac : le jeu doit le savoir, sinon il
         // garde l'objet « collé » à la souris et toutes ses demandes suivantes sont refusées
@@ -675,13 +673,11 @@ impl Server {
                 // Refus : la souris est vidée des deux côtés (ce qu'elle tenait retourne dans le
                 // sac). Sans cela le jeu pouvait garder à la souris un objet que le serveur
                 // n'y voyait plus, et rester bloqué : chaque demande suivante était refusée.
-                if let Some(c) = self.clients.get_mut(addr) {
-                    let held = c.inv.cursor.slots[0];
-                    if !held.is_empty() {
-                        c.inv.cursor.slots[0] = inventory::ItemStack::EMPTY;
-                        c.inv.add_kind(held, held.count as u32);
-                        c.inv_touched = true;
-                    }
+                let held = self.clients.get_mut(addr).map(|c| {
+                    std::mem::replace(&mut c.inv.cursor.slots[0], inventory::ItemStack::EMPTY)
+                });
+                if let Some(held) = held.filter(|h| !h.is_empty()) {
+                    self.give_or_drop(addr, held);
                 }
                 if !self.refused_extras.contains(&bedrock::ID_INVENTORY_SLOT) {
                     self.send(addr, bedrock::ID_INVENTORY_SLOT, &bedrock::cursor_cleared());

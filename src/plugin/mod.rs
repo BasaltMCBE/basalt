@@ -39,5 +39,6 @@ pub fn database_host_allowed(protected: bool, host: &str, port: u16) -> bool {
 pub mod generator;
 pub mod host;
 pub mod manifest;
+pub mod snapshots;
 pub mod updates;
 pub mod worker;

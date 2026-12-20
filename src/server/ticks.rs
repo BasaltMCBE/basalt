@@ -778,7 +778,7 @@ impl Server {
                 }
                 let outcome = Outcome {
                     changed: count,
-                    blocks: if changed.len() <= 512 {
+                    blocks: if changed.len() <= EDIT_BY_SUB_CHUNK {
                         changed
                     } else {
                         Vec::new()
@@ -1448,6 +1448,33 @@ impl Server {
                         self.logins.pending
                     ),
                 ];
+                for line in lines {
+                    self.reply(sender, &line);
+                }
+            }
+            "version" if !arg(0).is_empty() => {
+                let wanted = args.join(" ");
+                let lines = match self.plugins.catalog().find(&wanted) {
+                    None => vec![format!(
+                        "§cAucun plugin nommé « {} » sur ce serveur §7(/plugins pour la liste)",
+                        crate::log::clean(&wanted, 64)
+                    )],
+                    Some(m) => {
+                        let mut lines = vec![format!("§a{} §fversion §a{}", m.name, m.version)];
+                        if !m.description.is_empty() {
+                            lines.push(format!("§f{}", m.description));
+                        }
+                        match m.authors.len() {
+                            0 => {}
+                            1 => lines.push(format!("§fAuteur : §a{}", m.authors[0])),
+                            _ => lines.push(format!("§fAuteurs : §a{}", m.authors.join(", "))),
+                        }
+                        if !m.website.is_empty() {
+                            lines.push(format!("§fSite : §a{}", m.website));
+                        }
+                        lines
+                    }
+                };
                 for line in lines {
                     self.reply(sender, &line);
                 }

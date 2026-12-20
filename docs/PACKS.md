@@ -322,6 +322,10 @@ dossier `RubisPack` dans `plugins/`, et redémarrez.
 - Les morceaux (128 Ko) partent au rythme du joueur : au plus 4 par tick, et seulement quand
   moins d'1 Mo attend encore de partir vers lui. Un jeu lent (téléphone, connexion faible) qui
   demande tout le pack d'un coup le reçoit donc peu à peu, au lieu d'être déconnecté.
+- Le téléchargement n'a pas de durée imposée : un jeu n'est déconnecté que s'il n'a reçu
+  aucun morceau depuis 90 s, ou au bout de 10 min de connexion. Derrière le proxy, c'est
+  pareil : sa limite de 15 s pour la première arrivée compte le silence du serveur, pas le
+  temps passé à télécharger.
 - Les packs sont lus au démarrage : un pack ajouté ou changé demande de redémarrer.
 - Les packs de comportement (scripts, entités) ne sont pas gérés : la logique se fait dans
   les plugins.

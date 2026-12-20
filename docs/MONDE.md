@@ -52,7 +52,7 @@ Au-dessus du sable des âmes ou d'un bloc de magma, l'eau devient une **colonne 
 (`src/server/dripstone.rs`), qui pousse vers la surface ou tire vers le fond les objets
 et les créatures ; pour l'écoulement, c'est de l'eau immobile.
 
-**Structures** (`src/world/structures.rs`), placées comme dans le jeu (une par case d'une
+**Structures** (`src/world/structures.rs` et `src/world/structures/`), placées comme dans le jeu (une par case d'une
 grille).
 
 **Plans officiels.** Les **villages**, **avant-postes de pillards**, **cités antiques** et

@@ -450,7 +450,7 @@ function server.blocks.create(name, values)
 end
 -- Créer une créature (voir docs/PLUGINS.md, « Créer des créatures »)
 local NEW_ENTITY_KEYS = {
-  looks = "string", ownModel = "boolean", name = "string", nameVisible = "boolean", health = "number", speed = "number", scale = "number",
+  looks = "string", ownModel = "boolean", name = "string", nameVisible = "boolean", invulnerable = "boolean", health = "number", speed = "number", scale = "number",
   width = "number", height = "number", hostile = "boolean", attackDamage = "number", sight = "number",
   potion = "string", projectile = "string", projectileDamage = "number", shootInterval = "number", shootRange = "number", explosion = "number",
   xp = "number", xpMax = "number", drops = "table", _drops = "string", _spawn = "string", _think = "boolean",
@@ -516,7 +516,7 @@ end
 local NEW_ITEM_KEYS = {
   name = "string", icon = "string", category = "string", group = "string", creative = "boolean", maxStack = "number", food = "number", saturation = "number", alwaysEdible = "boolean",
   leftover = "string", durability = "number", attackDamage = "number", handEquipped = "boolean", glint = "boolean",
-  cooldown = "string", cooldownTime = "number", hold = "boolean", holdSpeed = "number",
+  cooldown = "string", cooldownTime = "number", hold = "boolean", holdSpeed = "number", armor = "string", armorPoints = "number",
 }
 function server.items.create(name, values)
   local usage = "server.items.create(\"monserveur:rubis\", { name = \"Rubis\", icon = \"emerald\" })"

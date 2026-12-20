@@ -326,6 +326,9 @@ impl Server {
                     break;
                 };
                 self.send_pack_chunk(&addr, &id, index);
+                if let Some(c) = self.clients.get_mut(&addr) {
+                    c.join_progress = Instant::now();
+                }
             }
         }
     }

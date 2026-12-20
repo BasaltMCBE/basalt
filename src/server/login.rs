@@ -610,7 +610,10 @@ impl Server {
                 let age = now.duration_since(c.connected_at);
                 match c.stage {
                     Stage::Handshake | Stage::Login | Stage::Authenticating => age > LOGIN_DEADLINE,
-                    Stage::Packs | Stage::Spawning => age > SPAWN_DEADLINE,
+                    Stage::Packs | Stage::Spawning => {
+                        age > JOIN_DEADLINE_MAX
+                            || now.duration_since(c.join_progress) > SPAWN_DEADLINE
+                    }
                     _ => false,
                 }
             })

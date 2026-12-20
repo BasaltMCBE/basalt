@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::json::Value;
+use crate::utils::uuid_bytes;
 
 /// Taille d'un morceau envoyé au jeu.
 pub const CHUNK_SIZE: usize = 128 * 1024;
@@ -65,19 +66,6 @@ impl ResourcePack {
     pub fn uuid_bytes(&self) -> Option<[u8; 16]> {
         uuid_bytes(&self.uuid)
     }
-}
-
-/// Les 16 octets d'un UUID écrit en hexadécimal, avec ou sans tirets.
-pub fn uuid_bytes(text: &str) -> Option<[u8; 16]> {
-    let hex: Vec<u8> = text.bytes().filter(|b| *b != b'-').collect();
-    if hex.len() != 32 {
-        return None;
-    }
-    let mut out = [0u8; 16];
-    for (i, pair) in hex.chunks(2).enumerate() {
-        out[i] = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
-    }
-    Some(out)
 }
 
 pub(crate) fn u16_at(d: &[u8], at: usize) -> Option<usize> {

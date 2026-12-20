@@ -1,33 +1,8 @@
 //! Encodage de base : entiers à taille variable, écrivain binaire, lots de paquets (0xfe).
 
 use crate::inflate::inflate;
-
-/// Entier variable non signé (7 bits par octet), comme dans tout le protocole Bedrock.
-pub fn read_varu32(d: &[u8], pos: &mut usize) -> Option<u32> {
-    let mut v = 0u32;
-    for shift in (0..35).step_by(7) {
-        let b = *d.get(*pos)?;
-        *pos += 1;
-        v |= ((b & 0x7f) as u32) << shift;
-        if b & 0x80 == 0 {
-            return Some(v);
-        }
-    }
-    None
-}
-
-/// Écrit un entier variable non signé.
-pub fn write_varu32(out: &mut Vec<u8>, mut v: u32) {
-    loop {
-        let b = (v & 0x7f) as u8;
-        v >>= 7;
-        if v == 0 {
-            out.push(b);
-            return;
-        }
-        out.push(b | 0x80);
-    }
-}
+pub use crate::utils::varint::{read_vari32, read_varu32, read_varu64, write_varu32};
+use crate::utils::varint::{write_vari32, write_vari64, write_varu64};
 
 /// Texte précédé de sa longueur en entier variable.
 pub(crate) fn write_string(out: &mut Vec<u8>, s: &str) {
@@ -167,34 +142,20 @@ impl W {
     pub fn varu32(&mut self, v: u32) {
         write_varu32(&mut self.0, v);
     }
-    pub fn varu64(&mut self, mut v: u64) {
-        loop {
-            let b = (v & 0x7f) as u8;
-            v >>= 7;
-            if v == 0 {
-                self.0.push(b);
-                return;
-            }
-            self.0.push(b | 0x80);
-        }
+    pub fn varu64(&mut self, v: u64) {
+        write_varu64(&mut self.0, v);
     }
     /// Entier signé en « zigzag ».
     pub fn vari32(&mut self, v: i32) {
-        self.varu32(((v << 1) ^ (v >> 31)) as u32);
+        write_vari32(&mut self.0, v);
     }
     pub fn vari64(&mut self, v: i64) {
-        self.varu64(((v << 1) ^ (v >> 63)) as u64);
+        write_vari64(&mut self.0, v);
     }
     /// Texte précédé de sa longueur.
     pub fn string(&mut self, s: &str) {
         write_string(&mut self.0, s);
     }
-}
-
-/// Entier variable signé (zigzag).
-pub fn read_vari32(d: &[u8], pos: &mut usize) -> Option<i32> {
-    let v = read_varu32(d, pos)?;
-    Some(((v >> 1) as i32) ^ -((v & 1) as i32))
 }
 
 /// Emballe plusieurs paquets dans un seul lot.
@@ -256,20 +217,6 @@ pub fn encode_batch_with(
     }
     out.extend_from_slice(&framed);
     out
-}
-
-/// Entier variable non signé sur 64 bits.
-pub(crate) fn read_varu64(d: &[u8], pos: &mut usize) -> Option<u64> {
-    let mut v = 0u64;
-    for shift in (0..70).step_by(7) {
-        let b = *d.get(*pos)?;
-        *pos += 1;
-        v |= ((b & 0x7f) as u64) << shift;
-        if b & 0x80 == 0 {
-            return Some(v);
-        }
-    }
-    None
 }
 
 #[cfg(test)]

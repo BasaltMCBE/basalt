@@ -383,13 +383,15 @@ fn a_player_moves_between_servers_through_the_proxy() {
         "changement de dimension (écran de chargement) entre deux surfaces : {:?}",
         ids
     );
-    // Les chunks vides (un sous-chunk sans couche de blocs : 8, 0) partent avant le terrain
+    // Les chunks vides partent avant le terrain. Ils décrivent les 24 sous-chunks de la surface
+    // (chacun sans couche de blocs : 8, 0 ; 97 octets en tout) : un LevelChunk ne remplace que
+    // les sous-chunks qu'il compte, le jeu garderait sinon ceux du dessus
     let chunk_bodies: Vec<&Vec<u8>> = before
         .iter()
         .filter(|(id, _)| *id == 58)
         .map(|(_, b)| b)
         .collect();
-    let empty = |b: &Vec<u8>| b.len() < 80 && b.windows(3).any(|w| w == [51, 8, 0]);
+    let empty = |b: &Vec<u8>| b.len() < 130 && b.windows(5).any(|w| w == [97, 8, 0, 8, 0]);
     let first_real = chunk_bodies.iter().position(|b| !empty(b));
     let empties = chunk_bodies.iter().filter(|b| empty(b)).count();
     assert!(
@@ -546,7 +548,20 @@ fn the_proxy_whitelist_refuses_before_any_server() {
 /// joueur en retard.
 #[test]
 fn a_big_pack_reaches_a_slow_player_through_the_proxy() {
-    let root = std::env::temp_dir().join(format!("basalt-proxy-packs-{}", std::process::id()));
+    big_pack_through_the_proxy("packs", None);
+}
+
+/// Un jeu sur une connexion lente : il demande les morceaux un par un et met plus de 15 s
+/// (délai d'arrivée du proxy) à tout télécharger. Il ne doit pas être coupé.
+#[test]
+fn a_pack_download_longer_than_the_arrival_timeout_is_not_cut() {
+    big_pack_through_the_proxy("packs-longs", Some(Duration::from_millis(200)));
+}
+
+/// `pace` : le jeu demande chaque morceau après avoir reçu le précédent, en attendant `pace`
+/// entre deux (sinon : tout d'un coup, puis il traîne avant de lire).
+fn big_pack_through_the_proxy(tag: &str, pace: Option<Duration>) {
+    let root = std::env::temp_dir().join(format!("basalt-proxy-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let dir = root.join("a");
     std::fs::create_dir_all(dir.join("resource_packs")).unwrap();
@@ -642,8 +657,38 @@ fn a_big_pack_reaches_a_slow_player_through_the_proxy() {
     let count = u32::from_le_bytes(info[pos..pos + 4].try_into().unwrap());
     assert!(count > 90, "{} morceaux", count);
 
+    let request = |p: &mut Player, index: u32| {
+        let mut req = Vec::new();
+        write_varu32(&mut req, id.len() as u32);
+        req.extend_from_slice(&id);
+        req.extend_from_slice(&index.to_le_bytes());
+        p.send(84, &req);
+    };
+    if let Some(pace) = pace {
+        let started = Instant::now();
+        for index in 0..count {
+            request(&mut p, index);
+            let (_, seen) = p.wait_for(83, "morceau du pack");
+            assert!(
+                !seen.iter().any(|x| x.0 == 5),
+                "joueur déconnecté pendant le téléchargement (morceau {}, {:?})",
+                index,
+                started.elapsed()
+            );
+            let until = Instant::now() + pace;
+            while Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+                p.pump();
+            }
+        }
+        assert!(
+            started.elapsed() > Duration::from_secs(16),
+            "{:?}",
+            started.elapsed()
+        );
+    }
     // Le jeu demande tous les morceaux d'un coup, puis traîne avant de lire
-    for index in 0..count {
+    for index in (0..count).filter(|_| pace.is_none()) {
         let mut req = Vec::new();
         write_varu32(&mut req, id.len() as u32);
         req.extend_from_slice(&id);
@@ -656,7 +701,7 @@ fn a_big_pack_reaches_a_slow_player_through_the_proxy() {
         std::thread::sleep(Duration::from_millis(250));
         p.pump();
     }
-    let mut received = vec![false; count as usize];
+    let mut received = vec![pace.is_some(); count as usize];
     let deadline = Instant::now() + Duration::from_secs(60);
     while received.iter().any(|r| !r) {
         assert!(Instant::now() < deadline, "pack incomplet");
@@ -1377,9 +1422,9 @@ fn a_transfer_waits_for_the_end_of_a_swing() {
     // (« b » est arrivé quand ses chunks vides, qui effacent le terrain de « a », arrivent)
     let changed = |p: &mut Player| {
         p.pump();
-        p.games
-            .iter()
-            .any(|(id, b)| *id == 58 && b.len() < 80 && b.windows(3).any(|w| w == [51, 8, 0]))
+        p.games.iter().any(|(id, b)| {
+            *id == 58 && b.len() < 130 && b.windows(5).any(|w| w == [97, 8, 0, 8, 0])
+        })
     };
 
     // Il frappe, et le transfert est demandé pendant le geste : il ne part pas tant que le

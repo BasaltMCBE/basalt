@@ -989,8 +989,11 @@ escalier, couleur de la laine…) : c'est ce qu'il faut garder pour recopier un 
 l'identique. Un nom désigne le bloc dans son état par défaut.
 
 La lecture voit le monde tel qu'il était au début de l'appel. Les blocs posés sont appliqués
-par le serveur à la fin de l'appel (envoyés aux joueurs bloc par bloc s'ils sont peu nombreux,
-sinon par chunks entiers) et visibles dès l'appel suivant.
+par le serveur à la fin de l'appel et visibles dès l'appel suivant. Les joueurs les reçoivent
+tout de suite : bloc par bloc jusqu'à 512 blocs changés, puis un paquet par sous-chunk
+(16 × 16 × 16) touché jusqu'à 16 384 blocs. Au-delà, les chunks entiers sont renvoyés par la
+file d'envoi de chaque joueur et peuvent arriver quelques ticks plus tard : pour un changement
+qu'on doit voir à un moment précis (un sol de mini-jeu), restez sous 16 384 blocs par appel.
 
 Un appel qui dure plus d'un quart de seconde est interrompu (voir
 [Un plugin ne peut pas bloquer le serveur](#un-plugin-ne-peut-pas-bloquer-le-serveur)). Pour
@@ -2155,6 +2158,44 @@ vôtre (le nom de votre serveur ou de votre plugin) ; `minecraft` est réservé 
 | `cooldownTime` | nombre | durée de recharge déclarée au jeu, en secondes (celle de `startCooldown` compte) | 1 |
 | `hold` | vrai ou faux | se garde enfoncé (arme automatique, objet qu'on charge) : `PlayerItemHoldEvent` à chaque tick tant que le clic reste tenu, voir « Garder le clic enfoncé » | faux |
 | `holdSpeed` | nombre (0 à 1) | vitesse de marche pendant l'appui (0,35 : comme en mangeant) | 1 |
+| `armor` | texte : `head`, `chest`, `legs` ou `feet` | pièce d'armure : se porte dans cette case (glissée dans l'inventaire ou clic droit), une seule par pile, rangée avec l'équipement | aucune |
+| `armorPoints` | nombre (0 à 20) | points d'armure de la pièce : chacun retire 4 % des dégâts d'un coup, comme l'armure du jeu (20 au plus en tout) ; avec `durability`, la pièce s'use à chaque coup reçu | 0 |
+
+### Pièces d'armure
+
+Avec `armor`, l'objet se porte : le joueur le pose dans sa case d'armure, ou le met d'un clic
+droit en le tenant. Ses `armorPoints` s'ajoutent à la barre d'armure et réduisent les coups
+reçus, et une pièce qui a une `durability` s'use comme une armure du jeu (la solidité compte).
+
+```lua
+server.items.create("monserveur:casque_runique", {
+  name = "Casque runique", icon = "monserveur_casque_runique",
+  armor = "head", armorPoints = 3, durability = 400,
+})
+```
+
+Le serveur décide de la case et des dégâts ; **le dessin de la pièce sur le joueur vient du
+pack de ressources**, comme l'icône. Sans dessin, la pièce se porte mais ne se voit pas sur le
+corps. Il faut un « attachable » dans le pack, au nom de l'objet :
+
+```json
+{
+  "format_version": "1.10.0",
+  "minecraft:attachable": {
+    "description": {
+      "identifier": "monserveur:casque_runique",
+      "materials": { "default": "armor", "enchanted": "armor_enchanted" },
+      "textures": { "default": "textures/models/armor/casque_runique", "enchanted": "textures/misc/enchanted_item_glint" },
+      "geometry": { "default": "geometry.player.armor.helmet" },
+      "scripts": { "parent_setup": "variable.helmet_layer_visible = 0.0;" },
+      "render_controllers": ["controller.render.armor"]
+    }
+  }
+}
+```
+
+(`attachables/casque_runique.json` ; géométries du jeu : `geometry.player.armor.helmet`,
+`.chestplate`, `.leggings`, `.boots` ; la texture suit le patron des armures du jeu.)
 
 ### Temps de recharge
 
@@ -2545,6 +2586,7 @@ server.entities.create("monserveur:loup_alpha", { looks = "minecraft:wolf", heal
 | `name` | texte | nom affiché au-dessus d'elle | aucun |
 | `nameVisible` | vrai ou faux | le nom se voit de loin ; `false` : seulement en la visant | vrai |
 | `health` | nombre (1 à 1024) | points de vie | ceux de l'espèce |
+| `invulnerable` | vrai ou faux | elle ne perd jamais de vie sous les coups (joueurs, créatures, projectiles, feu, foudre) : ni recul, ni clignotement rouge. `CreatureDamageEvent` est quand même appelé, pour réagir au coup (ouvrir un menu, récolter…). Pour un décor, un PNJ ou une cible : contrairement à `event:cancel()`, le coup ne porte pas même si le plugin répond en retard | faux |
 | `speed` | nombre (0,01 à 1) | vitesse, à l'échelle du jeu (vache 0,25 ; loup 0,3) | celle de l'espèce |
 | `scale` | nombre (0,1 à 10) | taille par rapport à l'espèce (2 : deux fois plus grande) ; agrandit aussi sa boîte de collision | 1 |
 | `width`, `height` | nombre (0,1 à 16) | boîte de collision propre, en blocs (largeur et hauteur, toujours les deux) : là où on peut la viser et la frapper, et ce qui bute contre les blocs | celle de l'espèce, à l'échelle de `scale` |
@@ -3148,6 +3190,11 @@ end
 - Une instruction par appel, 10 000 lignes au plus par réponse (ajoutez `LIMIT`), 256 Mo par
   base, quatre bases ouvertes à la fois par plugin. Une base ne sort pas de son fichier
   (`ATTACH` et `VACUUM INTO` sont refusés).
+- Les bases s'ouvrent en journal WAL avec `synchronous = NORMAL` : une écriture n'attend pas le
+  disque (le serveur n'attend un plugin que 150 ms pour un événement qu'il peut annuler). Une
+  coupure de courant peut perdre les toutes dernières écritures, jamais abîmer la base ; pour
+  tout garder à ce prix, `db:execute("PRAGMA synchronous = FULL")`. À côté du fichier `.db`
+  apparaissent `.db-wal` et `.db-shm` : copiez les trois pour une sauvegarde à chaud.
 - Basalt charge la bibliothèque SQLite de la machine : elle est déjà là sur macOS, sur
   Windows 10 et 11, et sur la plupart des Linux (sinon `apt install libsqlite3-0`).
 

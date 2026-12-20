@@ -13,7 +13,7 @@
 //! 2. le serveur d'arrivée ne renvoie ni packs, ni StartGame : il fait comme un changement de
 //!    monde (téléportation, état du joueur, terrain), le même numéro d'entité étant gardé.
 //!    Vers la même dimension, aucun écran : les chunks gardés du serveur précédent sont
-//!    effacés par des chunks vides (voir `wipe_old_chunks`). Vers une autre dimension, le jeu
+//!    effacés par des chunks vides de toute la hauteur (voir `wipe_old_chunks`). Vers une autre dimension, le jeu
 //!    montre son court écran de dimension.
 //!
 //! Les plugins, les bans et la modération restent ceux de chaque serveur : tout ce que fait
@@ -173,7 +173,13 @@ impl Server {
     /// du serveur précédent restaient à l'écran tant que le vrai terrain ne les avait pas
     /// remplacés (quelques secondes au loin). La zone servie est annoncée autour du point
     /// d'arrivée (le jeu oublie ce qui est hors de cette zone), puis chaque chunk de la zone
-    /// reçoit un chunk vide, sauf les neuf du centre, que le vrai terrain remplace aussitôt.
+    /// reçoit un chunk vide, y compris les neuf du centre.
+    ///
+    /// Le chunk vide décrit **tous** les sous-chunks de la dimension : un LevelChunk ne
+    /// remplace que les sous-chunks qu'il compte, et le jeu garde ceux du dessus. Le vrai
+    /// terrain ne compte que les sous-chunks jusqu'au plus haut bloc : sans ce chunk vide
+    /// complet, un bâtiment du serveur précédent plus haut que le terrain d'arrivée restait
+    /// affiché au-dessus de lui (murs et plafond « fantômes », traversables).
     fn wipe_old_chunks(&mut self, addr: &SocketAddr, at: (f32, f32, f32)) {
         let Some(protocol) = self.clients.get(addr).map(|c| c.protocol) else {
             return;
@@ -191,13 +197,10 @@ impl Server {
             bedrock::ID_CHUNK_PUBLISHER_UPDATE,
             &bedrock::chunk_publisher_update(bx, by, bz, (radius as u32) * 16),
         );
-        let payload = empty_chunk(dimension);
+        let (count, payload) = empty_chunk(dimension);
         let center = (bx >> 4, bz >> 4);
         for (x, z) in Self::chunks_around(center, radius) {
-            if (x - center.0).abs() <= 1 && (z - center.1).abs() <= 1 {
-                continue;
-            }
-            let pk = bedrock::level_chunk_in(dimension, x, z, 1, &payload, features);
+            let pk = bedrock::level_chunk_in(dimension, x, z, count, &payload, features);
             self.send(addr, bedrock::ID_LEVEL_CHUNK, &pk);
         }
     }
@@ -468,29 +471,35 @@ impl Server {
     }
 }
 
-/// Contenu d'un chunk vide de cette dimension : un sous-chunk sans blocs (le jeu refuse un
-/// chunk qui n'en a aucun), un biome par tranche de 16 blocs de hauteur, pas de bordure.
-/// Même forme que les faux chunks de WaterdogPE.
-fn empty_chunk(dimension: i32) -> Vec<u8> {
+/// Chunk vide d'une dimension : (nombre de sous-chunks, données). Tous les sous-chunks de la
+/// dimension y sont, vides (version 8, aucune couche de blocs), puis un biome par tranche.
+fn empty_chunk(dimension: i32) -> (u32, Vec<u8>) {
     let sections = match dimension {
         1 => 8,
         2 => 16,
         _ => 24,
     };
-    let mut payload = vec![8, 0]; // sous-chunk version 8, aucune couche de blocs
+    let mut payload = Vec::with_capacity(sections * 4 + 1);
+    for _ in 0..sections {
+        payload.extend_from_slice(&[8, 0]); // sous-chunk version 8, aucune couche de blocs
+    }
     for _ in 0..sections {
         payload.extend_from_slice(&[1, 2]); // une seule valeur : plaines
     }
     payload.push(0);
-    payload
+    (sections as u32, payload)
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn empty_chunks_have_one_biome_per_section_of_their_dimension() {
-        assert_eq!(super::empty_chunk(0).len(), 2 + 24 * 2 + 1);
-        assert_eq!(super::empty_chunk(1).len(), 2 + 8 * 2 + 1);
-        assert_eq!(super::empty_chunk(2).len(), 2 + 16 * 2 + 1);
+    fn empty_chunks_cover_every_section_of_their_dimension() {
+        // chaque sous-chunk (2 octets) et chaque biome (2 octets), puis l'octet des bordures
+        for (dimension, sections) in [(0, 24), (1, 8), (2, 16)] {
+            let (count, payload) = super::empty_chunk(dimension);
+            assert_eq!(count, sections);
+            assert_eq!(payload.len(), sections as usize * 4 + 1);
+            assert_eq!(&payload[..4], &[8, 0, 8, 0]);
+        }
     }
 }

@@ -114,6 +114,11 @@ pas dans les 15 s : le joueur revient sur le serveur qu'il quittait, avec la rai
 tchat. Un serveur qui s'arrête (ou plante) : ses joueurs sont ramenés sur `fallback` au lieu
 d'être déconnectés. Une exclusion (`kick`, ban) déconnecte du réseau, avec son message.
 
+À la première connexion, le jeu télécharge les packs de ressources pendant son arrivée : les
+15 s y comptent alors le silence du serveur (rien envoyé au jeu, rien en attente vers lui),
+pas la durée totale, plafonnée à 10 min. Une connexion lente peut donc prendre le temps de
+tout télécharger.
+
 ## Console du proxy
 
 | Commande | Effet |

@@ -202,7 +202,7 @@ du nom.
 
 `Entity` → `Living` → `Human` → `Player` (`src/entity/`, `src/player/`) suivent déjà la
 chaîne de PocketMine. Les animaux et villageois sont décrits par `Species` dans
-`src/server/mobs.rs` (taille, vie, vitesse, butin, nourriture d'élevage) : c'est une
+`src/server/mobs/species.rs` (taille, vie, vitesse, butin, nourriture d'élevage) : c'est une
 table, pas encore un gabarit par espèce. À ranger de la même manière.
 
 ## Et les plugins ?
@@ -217,7 +217,7 @@ table, pas encore un gabarit par espèce. À ranger de la même manière.
 | Blocs à états : orientation à la pose (`rotation`), stades de croissance (`stages`) | **disponible** : `Variants` dans `src/block/custom.rs` |
 | Créer une créature à partir d'une créature du jeu (vie, vitesse, taille, butin, nom) | **disponible** : `server.entities.create` ; fiche dans `src/entity/custom.rs`, portée par `Mob::custom` |
 | Apparence propre d'une créature (modèle et image du pack) | **disponible** : `ownModel` ; la créature est ajoutée à la liste des entités envoyée au jeu |
-| Créatures hostiles (`hostile`, `attackDamage`, `sight`) ; zombie et araignée du jeu | **disponible** : `hostile_think` dans `src/server/mobs.rs` |
+| Créatures hostiles (`hostile`, `attackDamage`, `sight`) ; zombie et araignée du jeu | **disponible** : `hostile_think` dans `src/server/mobs/hostile.rs` |
 | Attaques à distance, vol, apparition naturelle des monstres | **plus tard** |
 
 Le mode d'emploi est dans [PLUGINS.md](PLUGINS.md), « Modifier objets et blocs ».
