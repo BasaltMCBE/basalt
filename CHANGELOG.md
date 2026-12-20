@@ -9,6 +9,14 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+## [0.7.0] — 2026-12-20
+
+- **Ajouté** (plugins) : pièces d'armure dans `server.items.create` : `armor = "head"|"chest"|"legs"|"feet"` et `armorPoints`. L'objet se porte dans sa case (clic droit), ses points réduisent les coups, il s'use avec `durability` et prend les enchantements d'armure. Le dessin sur le corps vient d'un attachable du pack, voir [docs/PLUGINS.md](docs/PLUGINS.md).
+- **Ajouté** (plugins) : `invulnerable = true` dans `server.entities.create` : la créature ne perd jamais de vie sous les coups, sans recul ni clignotement rouge. `CreatureDamageEvent` est toujours appelé. Contrairement à `event:cancel()`, le coup ne porte pas même si le fil des plugins répond après 150 ms.
+- **Modifié** (plugins) : les bases SQLite des plugins passent en journal WAL (`synchronous = NORMAL`) : une écriture n'attend plus le disque, et quelques écritures dans un événement annulable ne font plus dépasser le délai de 150 ms (annulation perdue). Une sauvegarde à chaud copie `.db`, `.db-wal` et `.db-shm`.
+- **Corrigé** (proxy, packs) : un joueur sur une connexion lente (téléphone, serveur lointain) ne pouvait pas entrer derrière le proxy avec quelques dizaines de Mo de packs : sa première arrivée devait finir en 15 s (« Le serveur met trop de temps à répondre »). Les 15 s comptent maintenant le silence du serveur, avec un plafond de 10 min ; côté serveur, le délai d'apparition (90 s) repart à chaque morceau de pack envoyé. Un transfert garde 15 s.
+- **Corrigé** (proxy) : après un transfert, un bâtiment du serveur précédent plus haut que le terrain d'arrivée restait affiché (murs et plafond fantômes) : les chunks vides envoyés à l'arrivée effacent maintenant toute la hauteur de la dimension.
+- **Corrigé** (joueurs) : un skin à quatre pièces (`setSkin` avec pièces) passait à une image de 256 × 256, que le jeu refuse pour un skin ordinaire : le joueur apparaissait avec le skin par défaut. Les images sont rangées dans 128 × 128 quand elles y tiennent.
 - **Ajouté** : `/version <plugin>` (en jeu et dans la console) affiche la version d'un plugin chargé, avec sa description, ses auteurs et son site. Le nom ne tient pas compte des majuscules et peut être abrégé s'il ne désigne qu'un plugin.
 
 - **Corrigé** (sécurité, duplication) : deux objets au sol fusionnaient dès qu'ils avaient le même numéro : une épée cassée posée près d'une épée enchantée devenait une seconde épée enchantée et neuve (de même pour une potion, un livre enchanté, un objet renommé), et des objets qui ne s'empilent pas s'empilaient. Seuls des objets pareils en tout fusionnent maintenant, jusqu'à leur taille de pile.
