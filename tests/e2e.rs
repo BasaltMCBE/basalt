@@ -517,9 +517,10 @@ fn full_connection_flow() {
         let (id, body) = c.recv_after_state();
         if id == 58 {
             if chunks == 0 {
-                // premier chunk : (0, 0), dimension 0, 1 sous-chunk, sans cache
+                // premier chunk : (0, 0), dimension 0, toute la hauteur (24 sous-chunks, ceux
+                // d'air vides), sans cache
                 // (la suite de l'en-tête dépend de la variante en cours de mise au point avec le vrai jeu)
-                assert_eq!(&body[..4], &[0, 0, 0, 1]);
+                assert_eq!(&body[..4], &[0, 0, 0, 24]);
                 first_chunk_len = body.len();
             }
             chunks += 1;

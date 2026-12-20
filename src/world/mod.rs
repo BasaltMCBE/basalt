@@ -1370,6 +1370,14 @@ fn encode_chunk(
                 }
             }
         }
+        // Les sous-chunks d'air du dessus sont envoyés quand même (vides, 2 octets chacun) : le
+        // jeu ne remplace que les sous-chunks comptés et garde les autres. Sans eux, un chunk
+        // gardé d'un autre monde ou d'un autre serveur (transfert par proxy, même dimension)
+        // restait affiché au-dessus du vrai terrain, en îles flottantes.
+        for _ in sections..span.end {
+            w.u8(8); // sous-chunk version 8, aucune couche de blocs
+            w.u8(0);
+        }
         let biome = column.biome.id();
         for s in span.clone() {
             match column
@@ -1454,7 +1462,7 @@ fn encode_chunk(
             let tag = spawner_tag((cx * 16 + x as i32, y as i32, cz * 16 + z as i32), mob);
             w.0.extend_from_slice(&crate::nbt::write_network(&tag));
         }
-        ((sections - span.start) as u32, w.0)
+        ((span.end - span.start) as u32, w.0)
     }
 }
 
@@ -1698,16 +1706,21 @@ mod tests {
     }
 
     #[test]
-    fn flat_chunk_payload_has_one_section_until_someone_builds() {
+    fn flat_chunk_payload_fills_every_section_with_empty_ones_above() {
         let mut world = World::new();
         let (sections, payload) = world.chunk_payload(4, -2);
-        assert_eq!(sections, 1);
+        // Toute la hauteur est comptée : le jeu remplace ainsi tout ce qu'il gardait du chunk
+        assert_eq!(sections, 24);
         // Sous-chunk au format 9, une couche, hauteur -4 ; 2 bits par bloc (4 blocs différents)
         assert_eq!(&payload[..4], &[9, 1, (-4i8) as u8, (2 << 1) | 1]);
-        // Un bloc posé plus haut ajoute un sous-chunk
+        // puis les 23 sous-chunks vides du dessus (2 octets chacun), avant les 24 biomes (2
+        // octets chacun) et l'octet des bordures
+        let empty = &payload[payload.len() - 24 * 2 - 1 - 23 * 2..payload.len() - 24 * 2 - 1];
+        assert_eq!(empty, [8u8, 0].repeat(23).as_slice());
+        // Un bloc posé plus haut change le deuxième sous-chunk
         assert!(world.set(-1, -40, -1, world.stone));
         let (sections, again) = world.chunk_payload(-1, -1);
-        assert_eq!(sections, 2);
+        assert_eq!(sections, 24);
         assert_eq!(
             again[..4 + 1024],
             payload[..4 + 1024],
