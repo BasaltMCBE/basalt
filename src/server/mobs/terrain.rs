@@ -127,12 +127,17 @@ impl Server {
             || self.no_collision(s)
     }
 
-    /// Bloc sans collision pour une créature (plaque de pression, panneau, bannière…).
+    /// Bloc sans collision pour une créature (plaque de pression, panneau, bannière…, et bloc
+    /// de plugin créé avec `solid = false` : une fleur ou une herbe se traverse, comme celles du
+    /// jeu, au lieu de servir de marche).
     pub(in crate::server) fn no_collision(&self, state: u32) -> bool {
         self.data
             .as_ref()
             .and_then(|d| d.block_name(state))
-            .map(|n| crate::block::shape::no_collision(n.strip_prefix("minecraft:").unwrap_or(n)))
+            .map(|n| match n.strip_prefix("minecraft:") {
+                Some(short) => crate::block::shape::no_collision(short),
+                None => crate::block::custom::passable(n),
+            })
             .unwrap_or(false)
     }
 
