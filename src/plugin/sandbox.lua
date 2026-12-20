@@ -451,7 +451,7 @@ end
 -- Créer une créature (voir docs/PLUGINS.md, « Créer des créatures »)
 local NEW_ENTITY_KEYS = {
   looks = "string", ownModel = "boolean", name = "string", nameVisible = "boolean", invulnerable = "boolean", health = "number", speed = "number", scale = "number",
-  width = "number", height = "number", hostile = "boolean", attackDamage = "number", sight = "number",
+  width = "number", height = "number", hostile = "boolean", attackDamage = "number", sight = "number", knockbackResistance = "number",
   potion = "string", projectile = "string", projectileDamage = "number", shootInterval = "number", shootRange = "number", explosion = "number",
   xp = "number", xpMax = "number", drops = "table", _drops = "string", _spawn = "string", _think = "boolean",
 }
