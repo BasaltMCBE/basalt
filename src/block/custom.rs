@@ -661,6 +661,22 @@ pub fn find(name: &str) -> Option<CustomBlock> {
         .map(|(def, _)| def.clone())
 }
 
+/// Le bloc créé sous ce nom complet se traverse-t-il (`solid = false`) ? `false` pour tout
+/// autre nom. Sans copier la fiche : appelé à chaque pas des créatures.
+pub fn passable(name: &str) -> bool {
+    if !any() || !name.contains(':') || name.starts_with("minecraft:") {
+        return false;
+    }
+    TABLE
+        .read()
+        .ok()
+        .and_then(|t| {
+            t.as_ref()
+                .and_then(|t| t.get(name).map(|(def, _)| !def.solid))
+        })
+        .unwrap_or(false)
+}
+
 /// Identifiant de l'objet qui pose le bloc portant ce numéro (négatif, comme dans le jeu).
 pub fn item_id_of(block_id: i32) -> i16 {
     (255 - block_id) as i16
@@ -1070,6 +1086,10 @@ mod tests {
         assert!(
             ore.is_solid() && !crate::block::VanillaBlocks::get("essai:fleur", None).is_solid()
         );
+        // Les créatures traversent la fleur, pas le minerai ni un bloc inconnu
+        assert!(passable("essai:fleur"));
+        assert!(!passable("essai:titane") && !passable("essai:inconnu"));
+        assert!(!passable("minecraft:poppy"));
         // Réglages refusés
         for text in [
             "tool\tmarteau",

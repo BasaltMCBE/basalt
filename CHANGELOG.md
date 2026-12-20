@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Corrigé** (créatures) : les créatures montaient sur les blocs de plugin créés avec `solid = false` (fleurs, herbes…) comme sur une marche, et restaient perchées dessus, parfois hors de portée des coups. Elles les traversent maintenant, comme les plantes du jeu.
 ## [0.7.0] — 2026-12-20
 
 - **Ajouté** (plugins) : pièces d'armure dans `server.items.create` : `armor = "head"|"chest"|"legs"|"feet"` et `armorPoints`. L'objet se porte dans sa case (clic droit), ses points réduisent les coups, il s'use avec `durability` et prend les enchantements d'armure. Le dessin sur le corps vient d'un attachable du pack, voir [docs/PLUGINS.md](docs/PLUGINS.md).
