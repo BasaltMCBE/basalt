@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (plugins) : `tool` et `tier` dans `server.items.create`. Un objet de plugin peut être une pioche, une hache, une pelle, une houe, une épée ou des cisailles d'un matériau du jeu (bois à netherite) : il mine les blocs de sa sorte à la vitesse de ce matériau et en récolte le butin, côté jeu (composant `minecraft:digger`, étiquettes de sorte et de matériau) comme côté serveur. Avant, un objet de plugin minait toujours à la main.
 - **Corrigé** : après un transfert vers un autre serveur de même dimension (proxy), des morceaux de bâtiments du serveur précédent restaient affichés en l'air au-dessus du terrain. Le jeu garde les chunks qu'il a déjà et ne remplace que les sous-chunks comptés dans le chunk reçu. Basalt ne comptait que les sous-chunks jusqu'au plus haut bloc ; il compte maintenant toute la hauteur de la dimension, et les sous-chunks d'air du dessus partent vides (2 octets chacun).
 - **Ajouté** (plugins) : `knockbackResistance` dans `server.entities.create`, la résistance au recul d'une créature de plugin, de 0 (recul entier) à 1 (aucun recul). Un monstre qui recule à chaque coup n'arrive jamais à frapper. Sans réglage, celle de son espèce.
 - **Corrigé** (créatures) : une créature de plugin invulnérable (`invulnerable = true`) ou immobile (`setStatic(true)`) était prise pour proie par les monstres d'après son apparence : des vindicateurs frappaient sans fin un décor qui avait l'air d'un golem de fer. Elle n'est plus la proie de personne.
