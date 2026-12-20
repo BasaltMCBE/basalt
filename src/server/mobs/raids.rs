@@ -34,6 +34,18 @@ const RAID_LIMIT: u64 = 108_000;
 /// Les créatures qu'un monstre attaque de lui-même quand aucun joueur n'est là (les cibles
 /// des fiches du jeu) : les zombies s'en prennent aux villageois, aux marchands et aux golems,
 /// les squelettes aux golems, les illageois aux villageois, aux marchands et aux golems.
+/// Une créature qu'on ne peut pas blesser n'est la proie de personne : créature de plugin
+/// immobile (`setStatic`) ou créée avec `invulnerable = true` (décor, ressource à frapper, PNJ),
+/// même si elle a l'apparence d'un golem de fer ou d'un villageois.
+fn can_be_foe(f: &Mob) -> bool {
+    !f.fixed
+        && !f
+            .custom
+            .and_then(crate::entity::custom::get)
+            .map(|d| d.invulnerable)
+            .unwrap_or(false)
+}
+
 pub(in crate::server) fn mob_foes(s: Species, raiding: bool) -> &'static [Species] {
     const VILLAGE: &[Species] = &[
         Species::Villager,
@@ -536,7 +548,7 @@ impl Server {
             .ext
             .foe
             .and_then(|f| self.mobs.get(&f))
-            .filter(|f| f.dead.is_none() && flat2(f.pos) < 24.0 * 24.0)
+            .filter(|f| f.dead.is_none() && can_be_foe(f) && flat2(f.pos) < 24.0 * 24.0)
             .map(|f| (f.id, f.pos, f.size()));
         let foe = foe.or_else(|| {
             if foes.is_empty() || self.mob_rng.below(10) != 0 {
@@ -545,6 +557,7 @@ impl Server {
             self.mobs
                 .values()
                 .filter(|f| foes.contains(&f.species) && f.dead.is_none() && f.id != m.id)
+                .filter(|f| can_be_foe(f))
                 .filter(|f| flat2(f.pos) < 16.0 * 16.0 && (f.pos.1 - m.pos.1).abs() < 6.0)
                 .min_by(|a, b| flat2(a.pos).total_cmp(&flat2(b.pos)))
                 .map(|f| (f.id, f.pos, f.size()))

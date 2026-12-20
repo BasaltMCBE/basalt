@@ -749,8 +749,13 @@ impl Server {
         };
         m.health -= damage * crate::item::armor::armor_factor(m.species.armor());
         // Le recul, moins la résistance de l'espèce (« knockback_resistance » des fiches du
-        // jeu : le golem de fer et le warden ne bougent pas)
-        let resist = m.species.knockback_resistance();
+        // jeu : le golem de fer et le warden ne bougent pas), ou celle d'une créature de plugin
+        // (`knockbackResistance`)
+        let resist = m
+            .custom
+            .and_then(crate::entity::custom::get)
+            .and_then(|d| d.knockback_resistance)
+            .unwrap_or_else(|| m.species.knockback_resistance());
         if resist < 1.0 && !m.fixed {
             let flat = (dx * dx + dz * dz).sqrt().max(0.01);
             let k = 1.0 - resist;
