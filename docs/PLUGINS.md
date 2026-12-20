@@ -2586,13 +2586,14 @@ server.entities.create("monserveur:loup_alpha", { looks = "minecraft:wolf", heal
 | `name` | texte | nom affiché au-dessus d'elle | aucun |
 | `nameVisible` | vrai ou faux | le nom se voit de loin ; `false` : seulement en la visant | vrai |
 | `health` | nombre (1 à 1024) | points de vie | ceux de l'espèce |
-| `invulnerable` | vrai ou faux | elle ne perd jamais de vie sous les coups (joueurs, créatures, projectiles, feu, foudre) : ni recul, ni clignotement rouge. `CreatureDamageEvent` est quand même appelé, pour réagir au coup (ouvrir un menu, récolter…). Pour un décor, un PNJ ou une cible : contrairement à `event:cancel()`, le coup ne porte pas même si le plugin répond en retard | faux |
+| `invulnerable` | vrai ou faux | elle ne perd jamais de vie sous les coups (joueurs, créatures, projectiles, feu, foudre) : ni recul, ni clignotement rouge. `CreatureDamageEvent` est quand même appelé, pour réagir au coup (ouvrir un menu, récolter…). Pour un décor, un PNJ ou une cible : contrairement à `event:cancel()`, le coup ne porte pas même si le plugin répond en retard. Aucune créature ne la prend pour proie (un vindicateur ne s'en prend pas à une créature invulnérable qui a l'apparence d'un golem de fer) ; pareil pour une créature immobile (`setStatic(true)`) | faux |
 | `speed` | nombre (0,01 à 1) | vitesse, à l'échelle du jeu (vache 0,25 ; loup 0,3) | celle de l'espèce |
 | `scale` | nombre (0,1 à 10) | taille par rapport à l'espèce (2 : deux fois plus grande) ; agrandit aussi sa boîte de collision | 1 |
 | `width`, `height` | nombre (0,1 à 16) | boîte de collision propre, en blocs (largeur et hauteur, toujours les deux) : là où on peut la viser et la frapper, et ce qui bute contre les blocs | celle de l'espèce, à l'échelle de `scale` |
 | `hostile` | vrai ou faux | elle s'en prend aux joueurs qu'elle voit (voir « Créatures hostiles ») | comme son espèce : un zombie attaque, une vache non |
 | `attackDamage` | nombre | dégâts d'un de ses coups, en points de vie (2 = un cœur) | 3, ou ceux de l'espèce |
 | `sight` | nombre (1 à 64) | distance, en blocs, à laquelle elle repère un joueur | 16, ou celle de l'espèce |
+| `knockbackResistance` | nombre (0 à 1) | résistance au recul quand on la frappe : 0 recule entièrement, 1 ne bouge pas (un monstre qui recule à chaque coup n'arrive jamais à frapper) | celle de l'espèce (1 pour le golem de fer, 0 pour la plupart) |
 | `projectile` | texte | elle tire ce projectile au lieu de frapper (voir « Tireurs et explosifs ») : `"minecraft:arrow"`, `"minecraft:snowball"`, `"minecraft:small_fireball"`… | celui de l'espèce (flèche du squelette), sinon aucun |
 | `projectileDamage` | nombre | dégâts d'un projectile, en points de vie | 3 |
 | `shootInterval` | nombre | secondes entre deux tirs | 2 |

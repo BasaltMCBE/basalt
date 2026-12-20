@@ -52,6 +52,9 @@ pub struct CustomEntity {
     pub attack_damage: Option<f32>,
     /// Distance, en blocs, à laquelle elle repère un joueur
     pub sight: Option<f32>,
+    /// Résistance au recul quand on la frappe, de 0 (recul entier) à 1 (aucun recul) ; sans
+    /// réglage, celle de son espèce (« knockback_resistance » des fiches du jeu)
+    pub knockback_resistance: Option<f32>,
     /// Tireur : (projectile, dégâts, ticks entre deux tirs, portée en blocs)
     pub ranged: Option<(String, f32, u32, f32)>,
     /// Explose au contact d'un joueur, comme un creeper : la puissance (3 pour un creeper)
@@ -180,6 +183,7 @@ impl CustomEntity {
             hostile: None,
             attack_damage: None,
             sight: None,
+            knockback_resistance: None,
             ranged: None,
             explosion: None,
             potion: None,
@@ -261,6 +265,9 @@ impl CustomEntity {
                 }
                 "attackDamage" => def.attack_damage = Some((number()? as f32).clamp(0.0, 1000.0)),
                 "sight" => def.sight = Some((number()? as f32).clamp(1.0, 64.0)),
+                "knockbackResistance" => {
+                    def.knockback_resistance = Some((number()? as f32).clamp(0.0, 1.0))
+                }
                 "projectile" => {
                     let ok = !value.is_empty()
                         && value.len() <= 64
