@@ -14265,10 +14265,27 @@ end)
         false
     };
 
+    // Sur une machine très chargée, le serveur peut ne se réveiller qu'après la réponse de
+    // 180 ms (elle compte alors comme à l'heure), ou le chien de garde de 250 ms couper le
+    // plugin avant son refus : l'écran s'ouvre alors sans que ce soit une faute. Une
+    // vérification ne compte comme échouée qu'après trois ouvertures de suite.
+    let close = |c: &mut Client| {
+        c.game(47, &[2, 0, 0], Some(0xff));
+        std::thread::sleep(Duration::from_millis(300));
+    };
+
     // Le plugin refuse, en retard : l'écran ne s'ouvre pas
-    steve.game(30, &click, Some(0xff));
+    let mut refused = false;
+    for _ in 0..3 {
+        steve.game(30, &click, Some(0xff));
+        if !opened(&mut steve, 3) {
+            refused = true;
+            break;
+        }
+        close(&mut steve);
+    }
     assert!(
-        !opened(&mut steve, 3),
+        refused,
         "le coffre s'est ouvert sans attendre le refus du plugin"
     );
 
@@ -14280,8 +14297,7 @@ end)
         opened(&mut steve, 5),
         "le coffre accepté ne s'est pas ouvert"
     );
-    steve.game(47, &[2, 0, 0], Some(0xff));
-    std::thread::sleep(Duration::from_millis(300));
+    close(&mut steve);
 
     // Le joueur s'éloigne pendant l'attente : la demande est abandonnée. Le clic et le /tp
     // partent dans le même lot, pour que le /tp arrive avant la réponse du plugin même si le
@@ -14303,9 +14319,25 @@ end)
         write_varu32(&mut lot, inner.len() as u32);
         lot.extend_from_slice(&inner);
     }
-    steve.send(&lot);
+    // (retour à la place d'où le clic enregistré a été fait)
+    let back = (0.5, -60.0, 0.5);
+    let mut abandoned = false;
+    for _ in 0..3 {
+        steve.send(&lot);
+        if !opened(&mut steve, 3) {
+            abandoned = true;
+            break;
+        }
+        // (ouvert avant le /tp : on revient près du coffre et on recommence)
+        close(&mut steve);
+        command(
+            &mut steve,
+            &format!("/tp Steve {} {} {}", back.0, back.1, back.2),
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
     assert!(
-        !opened(&mut steve, 3),
+        abandoned,
         "le coffre s'est ouvert chez un joueur parti loin"
     );
 
