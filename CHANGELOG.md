@@ -13,6 +13,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 - **Ajouté** (plugins) : `knockbackResistance` dans `server.entities.create`, la résistance au recul d'une créature de plugin, de 0 (recul entier) à 1 (aucun recul). Un monstre qui recule à chaque coup n'arrive jamais à frapper. Sans réglage, celle de son espèce.
 - **Corrigé** (créatures) : une créature de plugin invulnérable (`invulnerable = true`) ou immobile (`setStatic(true)`) était prise pour proie par les monstres d'après son apparence : des vindicateurs frappaient sans fin un décor qui avait l'air d'un golem de fer. Elle n'est plus la proie de personne.
 - **Corrigé** (créatures) : les créatures montaient sur les blocs de plugin créés avec `solid = false` (fleurs, herbes…) comme sur une marche, et restaient perchées dessus, parfois hors de portée des coups. Elles les traversent maintenant, comme les plantes du jeu.
+
 ## [0.7.0] — 2026-12-20
 
 - **Ajouté** (plugins) : pièces d'armure dans `server.items.create` : `armor = "head"|"chest"|"legs"|"feet"` et `armorPoints`. L'objet se porte dans sa case (clic droit), ses points réduisent les coups, il s'use avec `durability` et prend les enchantements d'armure. Le dessin sur le corps vient d'un attachable du pack, voir [docs/PLUGINS.md](docs/PLUGINS.md).
