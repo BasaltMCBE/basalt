@@ -22,6 +22,7 @@ use std::sync::RwLock;
 use super::consumable::EAT_TICKS;
 use super::durable::Usage;
 use super::item::{BaseItem, FoodValues, Item};
+use super::tool::{ToolTier, ToolType};
 use crate::nbt::Tag;
 
 /// Premier identifiant donné aux objets des plugins (ceux du jeu sont bien en dessous).
@@ -71,6 +72,15 @@ pub struct CustomDef {
     pub armor: Option<u8>,
     /// Points d'armure de la pièce (chacun retire 4 % des coups, 20 au plus en tout)
     pub armor_points: u8,
+    /// Outil (`tool`) : pioche, hache, pelle, houe, épée ou cisailles. Il mine les blocs de sa
+    /// sorte à la vitesse de son matériau (`tier`), comme l'outil du jeu, et en récolte le butin.
+    pub tool: ToolType,
+    /// Matériau de l'outil (`tier`) : vitesse de minage et blocs qu'il récolte
+    pub tier: Option<ToolTier>,
+    /// Se range dans la seconde main (le jeu la refuse sinon, et ne l'y dessine pas)
+    pub off_hand: bool,
+    /// Bloc que l'objet pose, comme un objet-bloc du jeu (`minecraft:oak_planks`) ; vide : aucun
+    pub block: String,
 }
 
 impl CustomDef {
@@ -111,6 +121,10 @@ impl CustomDef {
             hold_speed: 1.0,
             armor: None,
             armor_points: 0,
+            tool: ToolType::None,
+            tier: None,
+            off_hand: false,
+            block: String::new(),
         };
         let (mut category, mut listed) = (None, true);
         let (mut food, mut saturation, mut always, mut leftover, mut stack) =
@@ -198,6 +212,33 @@ impl CustomDef {
                     })
                 }
                 "armorPoints" => def.armor_points = number()?.min(20.0).round() as u8,
+                "tool" => {
+                    def.tool = ToolType::from_name(value).ok_or_else(|| {
+                        format!(
+                            "tool attend pickaxe, axe, shovel, hoe, sword ou shears, reçu « {} »",
+                            value
+                        )
+                    })?
+                }
+                "tier" => {
+                    def.tier = Some(ToolTier::from_name(value).ok_or_else(|| {
+                        format!(
+                            "tier attend wood, stone, copper, iron, gold, diamond ou netherite, reçu « {} »",
+                            value
+                        )
+                    })?)
+                }
+                "offHand" => def.off_hand = flag()?,
+                "block" => {
+                    let bare = value.strip_prefix("minecraft:").unwrap_or(value);
+                    if !plain(bare) {
+                        return Err(format!(
+                            "bloc invalide « {} » : le nom d'un bloc du jeu, par exemple « oak_planks »",
+                            value
+                        ));
+                    }
+                    def.block = format!("minecraft:{}", bare);
+                }
                 _ => return Err(format!("réglage inconnu « {} »", key)),
             }
         }
@@ -214,6 +255,14 @@ impl CustomDef {
             });
         } else if saturation.is_some() || always || leftover.is_some() {
             return Err("saturation, alwaysEdible et leftover demandent aussi « food »".into());
+        }
+        if def.tier.is_some() && def.tool == ToolType::None {
+            return Err(
+                "tier demande aussi « tool » (pickaxe, axe, shovel, hoe, sword ou shears)".into(),
+            );
+        }
+        if def.tool != ToolType::None && (def.armor.is_some() || def.food.is_some()) {
+            return Err("un outil (tool) ne peut pas être une pièce d'armure ni se manger".into());
         }
         if def.armor.is_none() && def.armor_points > 0 {
             return Err("armorPoints demande aussi « armor » (head, chest, legs ou feet)".into());
@@ -235,7 +284,7 @@ impl CustomDef {
         } else {
             stack.unwrap_or(64)
         };
-        if def.durability > 0 && def.armor.is_none() {
+        if (def.durability > 0 && def.armor.is_none()) || def.tool != ToolType::None {
             def.hand_equipped = true;
         }
         if def.armor.is_some() {
@@ -246,7 +295,10 @@ impl CustomDef {
             (false, _) => 0,
             (true, Some(c)) => c,
             (true, None)
-                if def.durability > 0 || def.attack_damage > 1.0 || def.armor.is_some() =>
+                if def.durability > 0
+                    || def.attack_damage > 1.0
+                    || def.armor.is_some()
+                    || def.tool != ToolType::None =>
             {
                 3
             }
@@ -255,13 +307,18 @@ impl CustomDef {
         Ok(def)
     }
 
+    /// Vitesse de minage de l'outil sur les blocs de sa sorte (1 : pas un outil).
+    fn speed(&self) -> f32 {
+        super::tool::efficiency(self.tool, self.tier, self.tool)
+    }
+
     /// Les composants déclarés au jeu du joueur, calqués sur ceux que le serveur officiel
     /// envoie pour ses propres objets (la pomme pour un aliment, la lance pour un outil).
     pub fn components(&self) -> Tag {
         let byte = |b: bool| Tag::Byte(b as i8);
         let text = |s: &str| Tag::Str(s.to_string());
         let mut properties = vec![
-            ("allow_off_hand", byte(false)),
+            ("allow_off_hand", byte(self.off_hand)),
             ("can_destroy_in_creative", byte(true)),
             (
                 "creative_category",
@@ -308,7 +365,7 @@ impl CustomDef {
                     Tag::compound(vec![("default", text(&self.icon))]),
                 )]),
             ),
-            ("mining_speed", Tag::Float(1.0)),
+            ("mining_speed", Tag::Float(self.speed())),
             ("should_despawn", byte(true)),
             ("stacked_by_data", byte(false)),
         ];
@@ -403,6 +460,42 @@ impl CustomDef {
                 ]),
             ));
             tags.push(text("minecraft:is_armor"));
+        }
+        // Outil : le jeu mine les blocs de sa sorte (étiquette `…_item_destructible`) à sa
+        // vitesse, et les étiquettes de sorte et de matériau lui font récolter leur butin
+        // (le minerai de fer demande une pioche de pierre ou mieux, comme dans le jeu)
+        if self.tool != ToolType::None {
+            let kind = self.tool.name();
+            tags.push(text(&format!("minecraft:is_{}", kind)));
+            tags.push(text("minecraft:is_tool"));
+            if let Some(tier) = self.tier {
+                tags.push(text(tier.tag()));
+            }
+            components.push((
+                "minecraft:digger",
+                Tag::compound(vec![
+                    (
+                        "destroy_speeds",
+                        Tag::List(
+                            10,
+                            vec![Tag::compound(vec![
+                                (
+                                    "block",
+                                    Tag::compound(vec![(
+                                        "tags",
+                                        text(&format!(
+                                            "query.any_tag('minecraft:is_{}_item_destructible')",
+                                            kind
+                                        )),
+                                    )]),
+                                ),
+                                ("speed", Tag::Int(self.speed().round() as i32)),
+                            ])],
+                        ),
+                    ),
+                    ("use_efficiency", byte(true)),
+                ]),
+            ));
         }
         if self.attack_damage > 1.0 {
             components.push((
@@ -515,6 +608,15 @@ impl Item for CustomItem {
             0
         }
     }
+    fn tool_type(&self) -> ToolType {
+        self.def.tool
+    }
+    fn tool_tier(&self) -> Option<ToolTier> {
+        self.def.tier
+    }
+    fn mining_efficiency(&self, block_tool: ToolType) -> f32 {
+        super::tool::efficiency(self.def.tool, self.def.tier, block_tool)
+    }
 }
 
 static ANY: AtomicBool = AtomicBool::new(false);
@@ -597,6 +699,21 @@ pub fn armor_slot(name: &str) -> Option<u8> {
         .and_then(|(d, _)| d.armor)
 }
 
+/// Bloc que pose l'objet de plugin de cet identifiant (réglage `block`), s'il en pose un.
+pub fn block_of(id: i16) -> Option<String> {
+    if !any() || id < FIRST_ID {
+        return None;
+    }
+    TABLE
+        .read()
+        .ok()?
+        .as_ref()?
+        .values()
+        .find(|(_, i)| *i == id)
+        .map(|(d, _)| d.block.clone())
+        .filter(|b| !b.is_empty())
+}
+
 /// L'objet créé sous ce nom complet, s'il existe.
 pub fn get(name: &str) -> Option<Box<dyn Item>> {
     if !any() || !name.contains(':') {
@@ -618,6 +735,26 @@ pub fn get(name: &str) -> Option<Box<dyn Item>> {
 mod tests {
     use super::*;
     use crate::item::{apply_wear, ItemStack, VanillaItems};
+
+    #[test]
+    fn an_item_can_go_in_the_offhand_and_place_a_block() {
+        let planks = CustomDef::parse(
+            "essai:planches_main2",
+            "offHand\ttrue\nblock\tminecraft:oak_planks",
+        )
+        .unwrap();
+        assert!(planks.off_hand);
+        assert_eq!(planks.block, "minecraft:oak_planks");
+        let tag = planks.components();
+        let props = tag
+            .get("components")
+            .and_then(|c| c.get("item_properties"))
+            .unwrap();
+        assert_eq!(props.get("allow_off_hand"), Some(&Tag::Byte(1)));
+        let id = define(planks).unwrap();
+        assert_eq!(block_of(id).as_deref(), Some("minecraft:oak_planks"));
+        assert!(CustomDef::parse("essai:x", "block\tOak Planks").is_err());
+    }
 
     #[test]
     fn plugins_create_items_the_server_treats_like_any_other() {
@@ -784,6 +921,69 @@ mod tests {
         define(CustomDef::parse("essai:fusil_auto", "hold\ttrue").unwrap()).unwrap();
         assert!(holds("essai:fusil_auto"));
         assert!(!holds("essai:baton_inconnu"));
+    }
+
+    #[test]
+    fn a_plugin_pickaxe_mines_like_the_game_one() {
+        let def = CustomDef::parse(
+            "essai:pioche_fer",
+            "tool\tpickaxe\ntier\tiron\ndurability\t800",
+        )
+        .unwrap();
+        assert_eq!(
+            (def.tool, def.tier),
+            (ToolType::Pickaxe, Some(ToolTier::Iron))
+        );
+        assert!(def.hand_equipped && def.max_stack == 1 && def.category == 3);
+        // côté serveur : la vitesse et la récolte de la pioche en fer du jeu
+        let item = CustomItem {
+            base: BaseItem::new("essai:pioche_fer", 1),
+            def: def.clone(),
+        };
+        assert_eq!(item.mining_efficiency(ToolType::Pickaxe), 6.0);
+        assert_eq!(item.mining_efficiency(ToolType::Axe), 1.0);
+        assert_eq!(item.tool_tier().map(|t| t.harvest_level()), Some(3));
+        // côté jeu : le composant de minage et les étiquettes de sorte et de matériau
+        let tag = def.components();
+        let inner = tag.get("components").unwrap();
+        let speeds = inner
+            .get("minecraft:digger")
+            .and_then(|d| d.get("destroy_speeds"))
+            .and_then(|l| l.as_list())
+            .unwrap();
+        assert_eq!(speeds[0].get("speed").and_then(|t| t.as_int()), Some(6));
+        assert_eq!(
+            speeds[0]
+                .get("block")
+                .and_then(|b| b.get("tags"))
+                .and_then(|t| t.as_str()),
+            Some("query.any_tag('minecraft:is_pickaxe_item_destructible')")
+        );
+        let tags: Vec<&str> = inner
+            .get("item_tags")
+            .and_then(|l| l.as_list())
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.as_str())
+            .collect();
+        assert!(
+            tags.contains(&"minecraft:is_pickaxe") && tags.contains(&"minecraft:iron_tier"),
+            "{:?}",
+            tags
+        );
+        assert!(!crate::nbt::write_network(&tag).is_empty());
+        // erreurs lisibles
+        assert!(CustomDef::parse("essai:x", "tier\tiron").is_err());
+        assert!(CustomDef::parse("essai:x", "tool\tmarteau").is_err());
+        assert!(CustomDef::parse("essai:x", "tool\tpickaxe\ntier\tmithril").is_err());
+        // sans outil : comme avant
+        let simple = CustomDef::parse("essai:baton", "").unwrap();
+        assert!(simple
+            .components()
+            .get("components")
+            .unwrap()
+            .get("minecraft:digger")
+            .is_none());
     }
 
     #[test]
