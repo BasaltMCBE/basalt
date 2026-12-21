@@ -668,7 +668,10 @@ impl Server {
 
     /// Un joueur ou une créature occupe-t-il ce bloc ? (les pieds à moins de 0,6 bloc du haut
     /// ne comptent pas : c'est le joueur qui saute pour poser sous lui)
-    pub(super) fn body_in(&self, (x, y, z): (i32, i32, i32)) -> bool {
+    /// `placer` : le joueur qui pose. S'il monte (saut, « pilier » : il pose sous ses pieds en
+    /// sautant), ses pieds sont comptés deux ticks plus haut : son jeu, en avance sur la
+    /// position reçue, l'a déjà vu au-dessus du bloc.
+    pub(super) fn body_in(&self, (x, y, z): (i32, i32, i32), placer: Option<&SocketAddr>) -> bool {
         let hits = |feet: (f32, f32, f32), width: f32, height: f32| {
             let half = width / 2.0 - 0.05;
             (feet.0 - (x as f32 + 0.5)).abs() < 0.5 + half
@@ -676,12 +679,15 @@ impl Server {
                 && feet.1 < y as f32 + 0.6
                 && feet.1 + height > y as f32 + 0.05
         };
-        self.clients.values().any(|c| {
+        self.clients.iter().any(|(a, c)| {
             c.joined
                 && c.stage == Stage::InGame
                 && c.dead.is_none()
                 && !c.mode.is_spectator()
-                && hits((c.pos.0, c.pos.1 - EYE, c.pos.2), 0.6, c.body_height())
+                && {
+                    let rising = if placer == Some(a) && !c.grounded { c.vel.1.max(0.0) } else { 0.0 };
+                    hits((c.pos.0, c.pos.1 - EYE + rising * 2.0, c.pos.2), 0.6, c.body_height())
+                }
         }) || self.mobs_in_block(&hits)
     }
 }
