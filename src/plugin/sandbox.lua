@@ -518,6 +518,7 @@ local NEW_ITEM_KEYS = {
   leftover = "string", durability = "number", attackDamage = "number", handEquipped = "boolean", glint = "boolean",
   cooldown = "string", cooldownTime = "number", hold = "boolean", holdSpeed = "number", armor = "string", armorPoints = "number",
   tool = "string", tier = "string",
+  offHand = "boolean", block = "string",
 }
 function server.items.create(name, values)
   local usage = "server.items.create(\"monserveur:rubis\", { name = \"Rubis\", icon = \"emerald\" })"

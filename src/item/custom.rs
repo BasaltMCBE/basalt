@@ -77,6 +77,10 @@ pub struct CustomDef {
     pub tool: ToolType,
     /// Matériau de l'outil (`tier`) : vitesse de minage et blocs qu'il récolte
     pub tier: Option<ToolTier>,
+    /// Se range dans la seconde main (le jeu la refuse sinon, et ne l'y dessine pas)
+    pub off_hand: bool,
+    /// Bloc que l'objet pose, comme un objet-bloc du jeu (`minecraft:oak_planks`) ; vide : aucun
+    pub block: String,
 }
 
 impl CustomDef {
@@ -119,6 +123,8 @@ impl CustomDef {
             armor_points: 0,
             tool: ToolType::None,
             tier: None,
+            off_hand: false,
+            block: String::new(),
         };
         let (mut category, mut listed) = (None, true);
         let (mut food, mut saturation, mut always, mut leftover, mut stack) =
@@ -222,6 +228,17 @@ impl CustomDef {
                         )
                     })?)
                 }
+                "offHand" => def.off_hand = flag()?,
+                "block" => {
+                    let bare = value.strip_prefix("minecraft:").unwrap_or(value);
+                    if !plain(bare) {
+                        return Err(format!(
+                            "bloc invalide « {} » : le nom d'un bloc du jeu, par exemple « oak_planks »",
+                            value
+                        ));
+                    }
+                    def.block = format!("minecraft:{}", bare);
+                }
                 _ => return Err(format!("réglage inconnu « {} »", key)),
             }
         }
@@ -301,7 +318,7 @@ impl CustomDef {
         let byte = |b: bool| Tag::Byte(b as i8);
         let text = |s: &str| Tag::Str(s.to_string());
         let mut properties = vec![
-            ("allow_off_hand", byte(false)),
+            ("allow_off_hand", byte(self.off_hand)),
             ("can_destroy_in_creative", byte(true)),
             (
                 "creative_category",
@@ -682,6 +699,21 @@ pub fn armor_slot(name: &str) -> Option<u8> {
         .and_then(|(d, _)| d.armor)
 }
 
+/// Bloc que pose l'objet de plugin de cet identifiant (réglage `block`), s'il en pose un.
+pub fn block_of(id: i16) -> Option<String> {
+    if !any() || id < FIRST_ID {
+        return None;
+    }
+    TABLE
+        .read()
+        .ok()?
+        .as_ref()?
+        .values()
+        .find(|(_, i)| *i == id)
+        .map(|(d, _)| d.block.clone())
+        .filter(|b| !b.is_empty())
+}
+
 /// L'objet créé sous ce nom complet, s'il existe.
 pub fn get(name: &str) -> Option<Box<dyn Item>> {
     if !any() || !name.contains(':') {
@@ -703,6 +735,26 @@ pub fn get(name: &str) -> Option<Box<dyn Item>> {
 mod tests {
     use super::*;
     use crate::item::{apply_wear, ItemStack, VanillaItems};
+
+    #[test]
+    fn an_item_can_go_in_the_offhand_and_place_a_block() {
+        let planks = CustomDef::parse(
+            "essai:planches_main2",
+            "offHand\ttrue\nblock\tminecraft:oak_planks",
+        )
+        .unwrap();
+        assert!(planks.off_hand);
+        assert_eq!(planks.block, "minecraft:oak_planks");
+        let tag = planks.components();
+        let props = tag
+            .get("components")
+            .and_then(|c| c.get("item_properties"))
+            .unwrap();
+        assert_eq!(props.get("allow_off_hand"), Some(&Tag::Byte(1)));
+        let id = define(planks).unwrap();
+        assert_eq!(block_of(id).as_deref(), Some("minecraft:oak_planks"));
+        assert!(CustomDef::parse("essai:x", "block\tOak Planks").is_err());
+    }
 
     #[test]
     fn plugins_create_items_the_server_treats_like_any_other() {

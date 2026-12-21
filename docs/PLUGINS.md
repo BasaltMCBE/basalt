@@ -2158,6 +2158,8 @@ vôtre (le nom de votre serveur ou de votre plugin) ; `minecraft` est réservé 
 | `cooldownTime` | nombre | durée de recharge déclarée au jeu, en secondes (celle de `startCooldown` compte) | 1 |
 | `hold` | vrai ou faux | se garde enfoncé (arme automatique, objet qu'on charge) : `PlayerItemHoldEvent` à chaque tick tant que le clic reste tenu, voir « Garder le clic enfoncé » | faux |
 | `holdSpeed` | nombre (0 à 1) | vitesse de marche pendant l'appui (0,35 : comme en mangeant) | 1 |
+| `offHand` | vrai ou faux | se range dans la seconde main : le jeu n'y accepte, et n'y dessine, que les objets qui le permettent | faux |
+| `block` | texte | bloc du jeu que l'objet pose, comme un objet-bloc (`"oak_planks"`) ; avec `offHand` et `joueur:setOffhandPlacing(true)`, il se pose aussi depuis la seconde main | aucun |
 | `armor` | texte : `head`, `chest`, `legs` ou `feet` | pièce d'armure : se porte dans cette case (glissée dans l'inventaire ou clic droit), une seule par pile, rangée avec l'équipement | aucune |
 | `armorPoints` | nombre (0 à 20) | points d'armure de la pièce : chacun retire 4 % des dégâts d'un coup, comme l'armure du jeu (20 au plus en tout) ; avec `durability`, la pièce s'use à chaque coup reçu | 0 |
 | `tool` | texte : `pickaxe`, `axe`, `shovel`, `hoe`, `sword` ou `shears` | outil : il mine les blocs de sa sorte plus vite et en récolte le butin, comme l'outil du jeu, voir « Outils » | aucun |
