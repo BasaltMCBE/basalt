@@ -14585,6 +14585,84 @@ end)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Objet de plugin qui pose un bloc (`block`) et se range dans la seconde main (`offHand`) :
+/// une épée en main, il pose son bloc depuis la seconde main comme un objet-bloc du jeu.
+#[test]
+fn a_plugin_item_places_its_block_from_the_offhand() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-objet-bloc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ops.txt"), "steve\n").unwrap();
+    write_plugin(
+        &dir,
+        "objetbloc",
+        r#"
+server.items.create("essai:planches", { name = "Planches", icon = "planks_oak", offHand = true, block = "oak_planks" })
+server.command("prepare", "planches en seconde main", function(args, joueur)
+  server.getWorld():setBlock(1, -59, 1, "minecraft:dirt")
+  joueur:getOffHandInventory():setItem(0, server.item("essai:planches", 5))
+  joueur:setOffhandPlacing(true)
+  joueur:sendMessage("pret")
+end)
+server.command("voisins", "compte les planches autour du bloc", function(args, joueur)
+  local w, n = server.getWorld(), 0
+  for _, d in ipairs({ {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} }) do
+    if w:getBlock(1 + d[1], -59 + d[2], 1 + d[3]).state == server.blockState("minecraft:oak_planks") then n = n + 1 end
+  end
+  joueur:sendMessage("planches " .. n .. " main2 " .. joueur:getOffHandInventory():getItem(0):getCount())
+end)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let command = |c: &mut Client, text: &str| {
+        let mut body = vec![text.len() as u8];
+        body.extend_from_slice(text.as_bytes());
+        body.extend_from_slice(&[0, 0, 0]);
+        c.game(77, &body, Some(0xff));
+    };
+    let expect_text = |c: &mut Client, needle: &str| {
+        let mut seen = Vec::new();
+        for _ in 0..60 {
+            let text = String::from_utf8_lossy(&c.wait_for(9)).to_string();
+            if text.contains(needle) {
+                return;
+            }
+            seen.push(text);
+        }
+        panic!("message « {} » jamais reçu ({:?})", needle, seen);
+    };
+    // Clic droit relevé avec le vrai jeu (1.26.65), sur le bloc (1, -59, 1)
+    let click: Vec<u8> = {
+        let hex = "0000020100010000001afe01000000cbced3b4020a0000000000000000000000000000000000000001\
+                   027502\
+                   0100001afe01000000cbced3b4020a000000000000000000000000003f1c8569c20000003f8009653f0000803f0031153ed9f6edc5030100";
+        (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut steve = Client::join(addr, "Steve");
+    command(&mut steve, "/gamemode survival");
+    command(&mut steve, "/clear");
+    command(
+        &mut steve,
+        "/replaceitem entity @s slot.hotbar 0 diamond_sword",
+    );
+    expect_text(&mut steve, "remplacée par diamond_sword");
+    command(&mut steve, "/prepare");
+    expect_text(&mut steve, "pret");
+    std::thread::sleep(Duration::from_millis(300));
+    steve.drain_games(Duration::from_millis(200));
+    steve.game(30, &click, Some(0xff));
+    std::thread::sleep(Duration::from_millis(300));
+    command(&mut steve, "/voisins");
+    expect_text(&mut steve, "planches 1 main2 4");
+    stop.store(true, Ordering::SeqCst);
+    let _ = handle.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Beaucoup de blocs posés d'un coup par un plugin (plus de 512) partent tout de suite, un
 /// paquet par sous-chunk touché (UpdateSubChunkBlocks), au lieu de renvoyer les chunks entiers
 /// par la file d'envoi (ils arrivaient plusieurs ticks plus tard : le joueur voyait encore

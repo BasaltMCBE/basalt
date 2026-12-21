@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Ajouté** (plugins) : `offHand` et `block` dans `server.items.create`. Avec `offHand = true`, l'objet se range dans la seconde main (le jeu n'y accepte et n'y dessine que les objets qui le permettent : un bloc du jeu placé là par un plugin y était invisible). Avec `block = "oak_planks"`, l'objet pose ce bloc comme un objet-bloc du jeu, depuis la main ou, avec `joueur:setOffhandPlacing(true)`, depuis la seconde main.
 - **Corrigé** : après un transfert vers un autre serveur de même dimension (proxy), des morceaux de bâtiments du serveur précédent restaient affichés en l'air au-dessus du terrain. Le jeu garde les chunks qu'il a déjà et ne remplace que les sous-chunks comptés dans le chunk reçu. Basalt ne comptait que les sous-chunks jusqu'au plus haut bloc ; il compte maintenant toute la hauteur de la dimension, et les sous-chunks d'air du dessus partent vides (2 octets chacun).
 - **Ajouté** (plugins) : `knockbackResistance` dans `server.entities.create`, la résistance au recul d'une créature de plugin, de 0 (recul entier) à 1 (aucun recul). Un monstre qui recule à chaque coup n'arrive jamais à frapper. Sans réglage, celle de son espèce.
 - **Corrigé** (créatures) : une créature de plugin invulnérable (`invulnerable = true`) ou immobile (`setStatic(true)`) était prise pour proie par les monstres d'après son apparence : des vindicateurs frappaient sans fin un décor qui avait l'air d'un golem de fer. Elle n'est plus la proie de personne.

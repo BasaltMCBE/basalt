@@ -867,6 +867,11 @@ impl Server {
     /// Bloc posé par un objet : d'après les données du jeu si elles sont chargées et
     /// annoncées au jeu, sinon d'après la petite liste connue par cœur.
     pub(super) fn block_for(&self, id: i16) -> Option<u32> {
+        // (objet de plugin qui pose un bloc : réglage `block`)
+        if id >= crate::item::custom::FIRST_ID {
+            let block = crate::item::custom::block_of(id)?;
+            return self.data.as_ref()?.default_state(&block);
+        }
         match (&self.data, self.items_level) {
             (Some(d), 2) => d.block_for_item(id),
             _ => bedrock::block_for_item(id),
