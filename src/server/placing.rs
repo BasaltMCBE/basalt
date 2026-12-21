@@ -288,7 +288,7 @@ impl Server {
         let stands = self.can_stand(block, (x, y, z));
         // Un bloc plein ne se pose pas là où se tient quelqu'un (le poseur compris : pour
         // monter, il saute d'abord)
-        let refused = refused || (!self.npc_passable(block) && self.body_in((x, y, z)));
+        let refused = refused || (!self.npc_passable(block) && self.body_in((x, y, z), Some(addr)));
         // Bloc ou objet désactivé par l'administration
         let off = !self.disabled.is_empty()
             && ((!from_off && self.held_disabled(addr))
