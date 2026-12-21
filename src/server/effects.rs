@@ -282,7 +282,9 @@ impl Server {
         self.give_effect(addr, ABSORPTION, 1, 100, true);
         self.give_effect(addr, FIRE_RESISTANCE, 0, 800, true);
         self.sync_attributes(addr);
-        self.send_inventory(addr);
+        // Seconde main envoyée même vide : le totem qui y était disparaît aussi chez le joueur
+        // (sinon le jeu le garde à l'écran, `send_inventory` n'envoyant pas une seconde main vide)
+        self.send_inventory_with(addr, true);
         self.show_held(addr);
         // L'animation du totem et son bruit, chez lui et chez ceux qui le voient
         self.actor_event_around(addr, id, bedrock::EVENT_CONSUME_TOTEM);

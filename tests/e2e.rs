@@ -14485,6 +14485,59 @@ server.registerEvents(T)
     handle.join().unwrap();
 }
 
+/// Totem tenu en seconde main : il sauve, puis la seconde main vide est renvoyée au joueur
+/// (le jeu ne le retire pas de lui-même de l'écran).
+#[test]
+fn totem_in_the_offhand_disappears_once_used() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-totem-offhand-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    write_plugin(
+        &dir,
+        "totem",
+        r#"
+local T = {}
+function T:onPlayerJoin(event)
+  local p = event:getPlayer()
+  p:setGamemode(0)
+  p:getOffHandInventory():setItem(0, server.item("minecraft:totem_of_undying", 1))
+end
+function T:onPlayerChat(event)
+  if event:getMessage() == "coup" then event:getPlayer():damage(100) end
+  event:cancel()
+end
+server.registerEvents(T)
+"#,
+    )
+    .unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut steve = Client::join(addr, "Steve");
+    std::thread::sleep(Duration::from_millis(800));
+    let _ = steve.drain_games(Duration::from_millis(200));
+    let mut body = vec![0u8, 1, 1];
+    body.push(5);
+    body.extend_from_slice(b"Steve");
+    body.push(4);
+    body.extend_from_slice(b"coup");
+    body.extend_from_slice(&[0, 0, 0]);
+    steve.game(9, &body, Some(0xff));
+    // InventoryContent (49) de la seconde main (fenêtre 119) après le coup : la case est vide
+    let mut renvoyee = false;
+    let debut = std::time::Instant::now();
+    while !renvoyee && debut.elapsed() < Duration::from_secs(5) {
+        if let Some((49, body)) = steve.poll_game(Duration::from_millis(50)) {
+            renvoyee = body.first() == Some(&119);
+        }
+    }
+    assert!(
+        renvoyee,
+        "la seconde main vidée par le totem est renvoyée au joueur"
+    );
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+}
+
 /// Seconde main : avec une épée en main et des blocs dans l'autre (donnés par `/replaceitem`),
 /// un clic droit sur un bloc pose un bloc de la seconde main, pour un rush, seulement si un
 /// plugin l'a permis (`joueur:setOffhandPlacing`).
