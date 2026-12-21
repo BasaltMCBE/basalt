@@ -680,14 +680,18 @@ impl Server {
                 && feet.1 + height > y as f32 + 0.05
         };
         self.clients.iter().any(|(a, c)| {
-            c.joined
-                && c.stage == Stage::InGame
-                && c.dead.is_none()
-                && !c.mode.is_spectator()
-                && {
-                    let rising = if placer == Some(a) && !c.grounded { c.vel.1.max(0.0) } else { 0.0 };
-                    hits((c.pos.0, c.pos.1 - EYE + rising * 2.0, c.pos.2), 0.6, c.body_height())
-                }
+            c.joined && c.stage == Stage::InGame && c.dead.is_none() && !c.mode.is_spectator() && {
+                let rising = if placer == Some(a) && !c.grounded {
+                    c.vel.1.max(0.0)
+                } else {
+                    0.0
+                };
+                hits(
+                    (c.pos.0, c.pos.1 - EYE + rising * 2.0, c.pos.2),
+                    0.6,
+                    c.body_height(),
+                )
+            }
         }) || self.mobs_in_block(&hits)
     }
 }
