@@ -27,7 +27,81 @@ pub enum ToolTier {
     Netherite,
 }
 
+impl ToolType {
+    /// Nom d'une sorte d'outil dans la fiche d'un objet de plugin (`tool`).
+    pub fn from_name(name: &str) -> Option<ToolType> {
+        Some(match name {
+            "pickaxe" => ToolType::Pickaxe,
+            "axe" => ToolType::Axe,
+            "shovel" => ToolType::Shovel,
+            "hoe" => ToolType::Hoe,
+            "sword" => ToolType::Sword,
+            "shears" => ToolType::Shears,
+            _ => return None,
+        })
+    }
+
+    /// Nom de la sorte, tel que le jeu l'écrit dans ses étiquettes (`minecraft:is_pickaxe`,
+    /// `minecraft:is_pickaxe_item_destructible`).
+    pub fn name(self) -> &'static str {
+        match self {
+            ToolType::None => "",
+            ToolType::Pickaxe => "pickaxe",
+            ToolType::Axe => "axe",
+            ToolType::Shovel => "shovel",
+            ToolType::Hoe => "hoe",
+            ToolType::Sword => "sword",
+            ToolType::Shears => "shears",
+        }
+    }
+}
+
+/// Vitesse de minage d'un outil de cette sorte et de ce matériau sur un bloc qui se travaille
+/// avec `block_tool` : celle du matériau si c'est le bon outil, 1 sinon (comme à la main).
+pub fn efficiency(kind: ToolType, tier: Option<ToolTier>, block_tool: ToolType) -> f32 {
+    if block_tool == ToolType::None || block_tool != kind {
+        // L'épée tranche vite ce qui se coupe aux cisailles (toiles) ; sinon, comme à la main
+        return if kind == ToolType::Sword && block_tool == ToolType::Shears {
+            15.0
+        } else {
+            1.0
+        };
+    }
+    match (kind, tier) {
+        (ToolType::Shears, _) => 5.0,
+        (_, Some(tier)) => tier.efficiency(),
+        _ => 1.0,
+    }
+}
+
 impl ToolTier {
+    /// Matériau dans la fiche d'un objet de plugin (`tier`).
+    pub fn from_name(name: &str) -> Option<ToolTier> {
+        Some(match name {
+            "wood" => ToolTier::Wood,
+            "gold" => ToolTier::Gold,
+            "stone" => ToolTier::Stone,
+            "copper" => ToolTier::Copper,
+            "iron" => ToolTier::Iron,
+            "diamond" => ToolTier::Diamond,
+            "netherite" => ToolTier::Netherite,
+            _ => return None,
+        })
+    }
+
+    /// Étiquette du matériau pour le jeu (`minecraft:iron_tier`).
+    pub fn tag(self) -> &'static str {
+        match self {
+            ToolTier::Wood => "minecraft:wooden_tier",
+            ToolTier::Gold => "minecraft:golden_tier",
+            ToolTier::Stone => "minecraft:stone_tier",
+            ToolTier::Copper => "minecraft:copper_tier",
+            ToolTier::Iron => "minecraft:iron_tier",
+            ToolTier::Diamond => "minecraft:diamond_tier",
+            ToolTier::Netherite => "minecraft:netherite_tier",
+        }
+    }
+
     /// Préfixe du nom des objets de ce matériau.
     pub fn from_prefix(prefix: &str) -> Option<ToolTier> {
         Some(match prefix {
@@ -147,19 +221,7 @@ impl Item for Tool {
     }
     /// Vitesse de minage sur un bloc : celle du matériau si c'est le bon outil, 1 sinon.
     fn mining_efficiency(&self, block_tool: ToolType) -> f32 {
-        if block_tool == ToolType::None || block_tool != self.kind {
-            // L'épée tranche vite ce qui se coupe aux cisailles (toiles) ; sinon, comme à la main
-            return if self.kind == ToolType::Sword && block_tool == ToolType::Shears {
-                15.0
-            } else {
-                1.0
-            };
-        }
-        match (self.kind, self.tier) {
-            (ToolType::Shears, _) => 5.0,
-            (_, Some(tier)) => tier.efficiency(),
-            _ => 1.0,
-        }
+        efficiency(self.kind, self.tier, block_tool)
     }
     /// Dégâts d'un coup avec cet outil.
     fn attack_damage(&self) -> f32 {
