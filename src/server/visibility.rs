@@ -904,6 +904,23 @@ impl Server {
                     self.show_using(addr);
                 }
             }
+            // Bloquer une commande de son jeu (tourner la tête, sauter…), ou la lui rendre : le
+            // paquet porte toujours l'ensemble des commandes bloquées
+            "inputlock" if !self.refused_extras.contains(&bedrock::ID_INPUT_LOCKS) => {
+                let bit = n.first().map_or(0, |v| *v as u32) & bedrock::INPUT_LOCKS;
+                let Some(c) = self.clients.get_mut(addr) else {
+                    return;
+                };
+                let locks = if text == "true" {
+                    c.input_locks | bit
+                } else {
+                    c.input_locks & !bit
+                };
+                if c.input_locks != locks {
+                    c.input_locks = locks;
+                    self.send(addr, bedrock::ID_INPUT_LOCKS, &bedrock::input_locks(locks));
+                }
+            }
             // Couché comme à la nage, même hors de l'eau (pour lui et pour ceux qui le voient)
             "swimpose" => {
                 let on = text == "true";

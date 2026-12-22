@@ -1651,6 +1651,7 @@ impl Server {
                         lang: String::new(),
                         shown_under: false,
                         immobile: false,
+                        input_locks: 0,
                         swim_pose: false,
                         ping_probe: None,
                         ping_seq: 0,

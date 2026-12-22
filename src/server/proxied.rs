@@ -239,6 +239,10 @@ impl Server {
                 self.send(addr, bedrock::ID_STOP_SOUND, &bedrock::stop_sound("", true));
             }
         }
+        // Le jeu garde les commandes bloquées par le serveur précédent, que celui-ci ignore
+        if !self.refused_extras.contains(&bedrock::ID_INPUT_LOCKS) {
+            self.send(addr, bedrock::ID_INPUT_LOCKS, &bedrock::input_locks(0));
+        }
         self.send(
             addr,
             bedrock::ID_MOVE_PLAYER,

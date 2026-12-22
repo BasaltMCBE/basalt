@@ -10367,6 +10367,65 @@ server.registerEvents(Score)
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Une cinématique : le plugin bloque le regard et le saut d'un joueur, puis rend le regard. Le
+/// paquet porte à chaque fois toutes les commandes encore bloquées.
+#[test]
+fn a_plugin_locks_and_restores_player_inputs() {
+    let dir = std::env::temp_dir().join(format!("basalt-e2e-entrees-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("world")).unwrap();
+    let plugin = r##"
+local Scene = {}
+function Scene:onPlayerJoin(event)
+  local joueur = event:getPlayer()
+  joueur:setInputPermission("camera", false)
+  joueur:setInputPermission("jump", false)
+end
+server.registerEvents(Scene)
+server.command("libre", "Libère", function(args, joueur)
+  local inconnue = pcall(joueur.setInputPermission, joueur, "voler", false)
+  joueur:sendMessage(table.concat({
+    "camera=" .. tostring(joueur:hasInputPermission("camera")),
+    "jump=" .. tostring(joueur:hasInputPermission("jump")),
+    "sneak=" .. tostring(joueur:hasInputPermission("sneak")),
+    "inconnue=" .. tostring(inconnue),
+  }, " "))
+  joueur:setInputPermission("camera", true)
+end)
+"##;
+    write_plugin(&dir, "scene", plugin).unwrap();
+    let (addr, stop, handle) = start(&dir);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut c = Client::join(addr, "Steve");
+    let has = |body: &[u8], text: &[u8]| body.windows(text.len()).any(|w| w == text);
+    let (mut camera, mut both) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !both {
+        let (id, body) = c.recv_game(true);
+        camera |= id == 196 && body[..] == [0x02];
+        both |= id == 196 && body[..] == [0x42];
+    }
+    assert!(camera, "le regard n'est pas bloqué");
+    assert!(both, "le saut ne s'ajoute pas au regard");
+    let text = "/libre";
+    let mut body = vec![text.len() as u8];
+    body.extend_from_slice(text.as_bytes());
+    body.extend_from_slice(&[0, 0, 0]);
+    c.game(77, &body, Some(0xff));
+    let (mut said, mut freed) = (false, false);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !(said && freed) {
+        let (id, body) = c.recv_game(true);
+        said |= id == 9 && has(&body, b"camera=false jump=false sneak=true inconnue=false");
+        freed |= id == 196 && body[..] == [0x40];
+    }
+    assert!(said, "hasInputPermission ne voit pas les blocages");
+    assert!(freed, "le regard n'est pas rendu seul");
+    stop.store(true, Ordering::Relaxed);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Un lobby : le plugin coupe la musique d'un joueur (un son nommé, puis tout) et le fige sur
 /// place sans effet, puis le libère.
 #[test]

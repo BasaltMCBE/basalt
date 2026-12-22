@@ -888,6 +888,34 @@ function Player:isVanished() return pget(self.name, "vanished") == true end
 -- icône ni effet visible. joueur:setImmobile(false) le libère.
 function Player:setImmobile(on) pdo(self.name, "immobile", on and "true" or "false") end
 function Player:isImmobile() return pget(self.name, "immobile") == true end
+-- Commandes du jeu bloquées ou rendues une à une, comme /inputpermission du jeu : nom de la
+-- commande et son bit dans le paquet UpdateClientInputLocks.
+do -- (bloc : le préambule approche des 200 variables locales permises par Lua)
+local INPUTS = {
+  camera = 2, movement = 4, lateral_movement = 16, sneak = 32, jump = 64, mount = 128,
+  dismount = 256, move_forward = 512, move_backward = 1024, move_left = 2048, move_right = 4096,
+}
+local function input_bit(category, usage)
+  local bit = type(category) == "string" and INPUTS[category]
+  if not bit then
+    error("joueur:" .. usage .. " : commande attendue (camera, movement, lateral_movement, sneak, "
+      .. "jump, mount, dismount, move_forward, move_backward, move_left ou move_right)", 3)
+  end
+  return bit
+end
+-- joueur:setInputPermission("camera", false) : il ne tourne plus la tête, jusqu'à true.
+function Player:setInputPermission(category, allowed)
+  local bit = input_bit(category, "setInputPermission(commande, true ou false)")
+  if type(allowed) ~= "boolean" then
+    error("joueur:setInputPermission(commande, true ou false)", 2)
+  end
+  pdo(self.name, "inputlock", allowed and "false" or "true", bit)
+end
+function Player:hasInputPermission(category)
+  local bit = input_bit(category, "hasInputPermission(commande)")
+  return math.floor((pget(self.name, "input_locks") or 0) / bit) % 2 == 0
+end
+end
 -- Couché comme à la nage, même hors de l'eau (joueur à terre, rampe) : joueur:setSwimPose(true),
 -- vu par lui et par les autres. setSwimPose(false) le relève. Ne survit pas à une déconnexion.
 function Player:setSwimPose(on)
