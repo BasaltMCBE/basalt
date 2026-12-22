@@ -1776,6 +1776,16 @@ function Player:setImmobile(oui) end
 --- Immobilisé par `setImmobile(true)`.
 ---@return boolean
 function Player:isImmobile() end
+---@alias basalt.InputCategory "camera"|"movement"|"lateral_movement"|"sneak"|"jump"|"mount"|"dismount"|"move_forward"|"move_backward"|"move_left"|"move_right"
+--- Bloque (`false`) ou rend (`true`) une commande de son jeu, comme `/inputpermission` :
+--- `"camera"` l'empêche de tourner la tête. Ne survit ni à une déconnexion, ni à un transfert.
+---@param commande basalt.InputCategory
+---@param permise boolean
+function Player:setInputPermission(commande, permise) end
+--- Vrai si la commande n'est pas bloquée par `setInputPermission`.
+---@param commande basalt.InputCategory
+---@return boolean
+function Player:hasInputPermission(commande) end
 --- Couché comme à la nage, même hors de l'eau, vu par lui et par les autres (joueur à terre,
 --- rampe), avec la zone de coups d'un nageur (0,6 de haut). `setSwimPose(false)` le relève.
 --- Ne survit pas à une déconnexion.

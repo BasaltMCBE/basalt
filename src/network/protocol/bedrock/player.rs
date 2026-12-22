@@ -443,6 +443,17 @@ pub const ID_PLAYER_START_ITEM_COOLDOWN: u32 = 176;
 pub const ID_PLAY_SOUND: u32 = 86;
 /// StopSound : coupe un bruit (ou tous) chez le client
 pub const ID_STOP_SOUND: u32 = 0x57;
+/// UpdateClientInputLocks : commandes que le jeu du joueur ignore (`/inputpermission`). Un entier
+/// variable, un bit par commande bloquée (disposition de gophertunnel, protocoles 1.26.x).
+pub const ID_INPUT_LOCKS: u32 = 196;
+/// Bits connus : regard (1), déplacements (2), déplacements latéraux (4), s'accroupir (5),
+/// sauter (6), monter (7), descendre (8), avancer (9), reculer (10), gauche (11), droite (12).
+pub const INPUT_LOCKS: u32 = 0b1_1111_1111_0110;
+pub fn input_locks(locks: u32) -> Vec<u8> {
+    let mut w = W::default();
+    w.varu32(locks);
+    w.0
+}
 /// `newer` : client 1.26.70 et plus (`Features::sound_delay_and_attach`).
 pub fn play_sound(
     name: &str,

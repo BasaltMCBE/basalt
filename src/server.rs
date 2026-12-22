@@ -824,6 +824,9 @@ struct Client {
     /// Immobilisé par un plugin (`joueur:setImmobile`) : indicateur « immobile » (16) envoyé à
     /// son jeu, qui ne le laisse plus avancer ni sauter (il peut encore tourner la tête)
     immobile: bool,
+    /// Commandes bloquées par un plugin (`joueur:setInputPermission`), bits de
+    /// `bedrock::INPUT_LOCKS`
+    input_locks: u32,
     /// Couché comme à la nage, même hors de l'eau, à la demande d'un plugin
     /// (`joueur:setSwimPose`) : indicateur « nage » envoyé à lui et à ceux qui le voient
     swim_pose: bool,

@@ -313,8 +313,9 @@ pub const ID_AVAILABLE_ACTOR_IDENTIFIERS: u32 = 119;
 pub const ID_UPDATE_ADVENTURE_SETTINGS: u32 = 188;
 
 /// Paquets d'état du joueur dont le format reste à confirmer avec le vrai jeu.
-pub const EXTRA_IDS: [u32; 28] = [
-    93, // changement de skin par un plugin
+pub const EXTRA_IDS: [u32; 29] = [
+    ID_INPUT_LOCKS, // commandes bloquées par un plugin
+    93,             // changement de skin par un plugin
     // Paquets des plugins écrits d'après la disposition publique du protocole 2225, sans
     // relevé auprès du serveur officiel : son, titre, tableau latéral (trois paquets), barre de boss
     86,

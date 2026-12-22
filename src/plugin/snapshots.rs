@@ -75,6 +75,8 @@ pub struct PlayerSnap {
     pub vanished: bool,
     /// Immobilisé par un plugin (`joueur:setImmobile`)
     pub immobile: bool,
+    /// Commandes bloquées (`joueur:setInputPermission`), bits de `bedrock::INPUT_LOCKS`
+    pub input_locks: u32,
     /// Ligne sous le pseudo (`joueur:setScoreTag`) ; vide : aucune
     pub score_tag: String,
     /// Temps d'aller-retour entre le serveur et son jeu, en millisecondes (`joueur:getPing`) ;

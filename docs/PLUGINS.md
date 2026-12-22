@@ -520,12 +520,22 @@ joueur:showPlayer(autre)
 joueur:canSee(autre)               -- false s'il lui est caché, ou caché à tous
 joueur:setVanished(true)           -- caché à tous les autres ; isVanished()
 joueur:setImmobile(true)           -- figé sur place (compte à rebours, arrivée) ; isImmobile()
+joueur:setInputPermission("camera", false) -- ne tourne plus la tête ; hasInputPermission("camera")
 joueur:setSwimPose(true)           -- couché comme à la nage, même hors de l'eau (vu de tous)
 ```
 
 `joueur:setImmobile(true)` fige le joueur sans rien afficher (pas d'icône d'effet ni de zoom,
 contrairement à la lenteur) : son jeu ne le laisse plus avancer, sauter ni s'accroupir, mais il
 tourne encore la tête. `setImmobile(false)` le libère. Cela ne survit pas à une déconnexion.
+
+`joueur:setInputPermission(commande, permise)` bloque (`false`) ou rend (`true`) une commande de
+son jeu, comme `/inputpermission` de Minecraft : une cinématique, un dialogue filmé, une épreuve
+sans saut. Les commandes : `camera` (tourner la tête), `movement` (tous les déplacements),
+`lateral_movement`, `move_forward`, `move_backward`, `move_left`, `move_right`, `sneak`, `jump`,
+`mount` et `dismount`. Chacune se bloque et se rend séparément.
+`joueur:hasInputPermission(commande)` dit si elle est permise. Ces blocages ne survivent ni à une
+déconnexion, ni à un transfert vers un autre serveur ; ils restent après une mort ou un changement
+de monde : le plugin doit rendre ce qu'il a bloqué.
 
 `joueur:setSwimPose(true)` le couche comme à la nage, même hors de l'eau, pour lui et pour ceux
 qui le voient (joueur à terre, passage où il rampe). Sa zone de coups devient celle d'un nageur

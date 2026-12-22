@@ -1477,6 +1477,7 @@ unsafe extern "C" fn l_pget(l: L) -> c_int {
             1
         }
         "xp_progress" => num(p.xp_progress as f64),
+        "input_locks" => num(p.input_locks as f64),
         "first_played" => {
             (c.api.pushinteger)(l, p.first_played as i64);
             1
@@ -2260,7 +2261,8 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
         "particle" | "sound" | "title" | "actionbar" | "tip" | "cleartitle" | "armor" | "scale"
         | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
         | "resetskin" | "part" | "unpart" | "noparts" | "motion" | "hide" | "show" | "vanish"
-        | "transfer" | "stopsound" | "immobile" | "swimpose" | "scoretag" | "time" => {
+        | "transfer" | "stopsound" | "immobile" | "inputlock" | "swimpose" | "scoretag"
+        | "time" => {
             let text: String = arg_str(c, l, 3)
                 .unwrap_or_default()
                 .chars()
