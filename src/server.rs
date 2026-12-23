@@ -1374,6 +1374,8 @@ pub struct Server {
     cameras: camera::Cameras,
     /// Un skin de plugin a été montré ; et le jeu en a refusé un (ils ne sont plus employés)
     plugin_skins_shown: bool,
+    /// Joueurs dont un plugin vient de changer l'apparence, à montrer après ses autres demandes.
+    looks_changed: Vec<SocketAddr>,
     plugin_skins_refused: bool,
     /// Boutons enfoncés à relâcher : (tick, position, état au repos)
     releases: Vec<(u64, (i32, i32, i32), u32)>,
@@ -2002,6 +2004,7 @@ impl Server {
             tickets: HashMap::new(),
             cameras: camera::Cameras::default(),
             plugin_skins_shown: false,
+            looks_changed: Vec::new(),
             plugin_skins_refused: false,
             releases: Vec::new(),
             open_doors: Vec::new(),

@@ -1121,6 +1121,7 @@ impl Server {
                 }
             }
         }
+        self.show_changed_looks();
         self.enter(&back);
         if modified {
             self.refresh_templates();
