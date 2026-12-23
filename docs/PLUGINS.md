@@ -3124,6 +3124,9 @@ tout se passe comme s'il était appelé directement. Si un plugin traîne :
 - les événements arrivés entre-temps attendent dans une file de 1024 places ; au-delà, ils
   sont abandonnés, et la console nomme le plugin responsable ;
 - la mémoire d'un plugin est plafonnée (`memory-mb`, section `plugins` de `basalt.yml`, 64 Mo par défaut).
+  Seul compte ce qu'il garde : au dépassement, les objets abandonnés sont d'abord ramassés (environ
+  30 ms pour 64 Mo, prises sur le temps du plugin), et l'appel n'est interrompu que s'il en reste
+  plus de quinze seizièmes de la limite.
 
 Conséquence à connaître : si un plugin met plus de 150 millièmes de seconde à répondre à
 `PlayerLoginEvent`, le joueur est accepté sans son avis ; et ce qu'un plugin en retard demande

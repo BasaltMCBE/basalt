@@ -212,6 +212,49 @@ server.command("sain", function() server.setMotd("vivant") end)
     assert_eq!(m.take_actions(), vec![Action::SetMotd("vivant".into())]);
 }
 
+/// La mémoire comptée comprend les objets abandonnés que Lua n'a pas encore ramassés : ils ne
+/// doivent pas faire refuser un plugin qui garde peu de choses.
+#[test]
+fn garbage_does_not_count_as_used_memory() {
+    // Environ 10 Mo gardés sur 16 permis : Lua, de lui-même, attend 20 Mo pour ramasser
+    let code = r#"
+local kept = {}
+for i = 1, 100000 do kept[i] = { i } end
+server.command("jetables", function()
+  for i = 1, 300000 do local t = { i } end
+  server.setMotd("fini")
+end)
+server.command("gardes", function()
+  for i = 1, 100000000 do kept[#kept + 1] = { i } end
+  server.setMotd("jamais")
+end)
+server.command("lache", function()
+  kept = {}
+  server.setMotd("vivant")
+end)
+"#;
+    let (_, mut m, _d) = match run("garbage", code, true) {
+        Some(r) => r,
+        None => return,
+    };
+    for round in 0..5 {
+        m.run_command("jetables", &[]);
+        assert_eq!(
+            m.take_actions(),
+            vec![Action::SetMotd("fini".into())],
+            "tour {round} : refusé pour de la mémoire libérable"
+        );
+    }
+    // Ce que le plugin garde vraiment reste plafonné, sans le désactiver : c'est un refus de
+    // mémoire, pas un dépassement de temps
+    for _ in 0..4 {
+        m.run_command("gardes", &[]);
+        assert_eq!(m.take_actions(), vec![]);
+    }
+    m.run_command("lache", &[]);
+    assert_eq!(m.take_actions(), vec![Action::SetMotd("vivant".into())]);
+}
+
 #[test]
 fn trusted_plugins_keep_full_access() {
     let (said, m, _d) = match run(

@@ -121,12 +121,22 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 /// Contrôle périodique : interrompt un plugin qui dépasse son temps ou sa mémoire.
+///
+/// La mémoire comptée comprend les objets abandonnés que Lua n'a pas encore ramassés : au
+/// dépassement, ils sont ramassés d'abord, et seul ce que le plugin garde vraiment est refusé.
+/// Ce ramassage tourne sur le fil du plugin et compte dans son temps (environ 30 ms pour 64 Mo).
+/// Il doit rendre au moins un seizième de la limite : un plugin qui la frôle le relancerait
+/// sinon sans cesse, jusqu'à dépasser son temps.
 pub(crate) unsafe extern "C-unwind" fn watchdog(l: L, _: *mut c_void) {
     let api = &*API.load(Ordering::Relaxed);
     let mem = CURRENT_MEM.with(|m| m.get());
     let message: &[u8] = if now_ms() > DEADLINE_MS.with(|d| d.get()) {
         b"basalt: limite de temps d\xc3\xa9pass\xc3\xa9e (boucle sans fin ?)"
     } else if !mem.is_null() && (*mem).used > (*mem).limit {
+        (api.gc)(l, GC_COLLECT);
+        if (*mem).used <= (*mem).limit - (*mem).limit / 16 {
+            return;
+        }
         b"basalt: limite de m\xc3\xa9moire d\xc3\xa9pass\xc3\xa9e"
     } else {
         return;
@@ -135,6 +145,8 @@ pub(crate) unsafe extern "C-unwind" fn watchdog(l: L, _: *mut c_void) {
     (api.error)(l);
 }
 
+/// `lua_gc` : ramassage complet.
+const GC_COLLECT: c_int = 2;
 pub(crate) const REGISTRY: c_int = -1_001_000;
 const T_BOOLEAN: c_int = 1;
 pub(crate) const T_NUMBER: c_int = 3;
@@ -228,6 +240,8 @@ pub(crate) struct Api {
     pub(crate) newstate_alloc: unsafe extern "C" fn(Alloc, *mut c_void) -> L,
     pub(crate) sethook: unsafe extern "C" fn(L, Option<Hook>, c_int, c_int),
     pub(crate) error: unsafe extern "C-unwind" fn(L) -> c_int,
+    /// Ramasse-miettes : opération, puis ses arguments éventuels
+    pub(crate) gc: unsafe extern "C" fn(L, c_int, ...) -> c_int,
     pub(crate) loadbufferx:
         unsafe extern "C" fn(L, *const c_char, usize, *const c_char, *const c_char) -> c_int,
     pub(crate) openlibs: unsafe extern "C" fn(L),
@@ -329,6 +343,7 @@ impl Api {
                 newstate_alloc: sym!(h, "lua_newstate"),
                 sethook: sym!(h, "lua_sethook"),
                 error: sym!(h, "lua_error"),
+                gc: sym!(h, "lua_gc"),
                 loadbufferx: sym!(h, "luaL_loadbufferx"),
                 openlibs: sym!(h, "luaL_openlibs"),
                 close: sym!(h, "lua_close"),
