@@ -9,6 +9,7 @@ Catégories : **Ajouté** (nouveautés), **Modifié** (changements de comporteme
 
 ## [Non publié]
 
+- **Modifié** (plugins) : les changements d'apparence demandés d'affilée pour un joueur (`setSkin`, `setCape`, `addSkinPart`, `removeSkinPart`…) partent en un seul paquet de skin, une fois toutes les demandes passées. Le jeu refait tout le personnage à chaque paquet : changer un skin et une pièce le faisait trois fois de suite, avec un à-coup à l'écran.
 - **Ajouté** (plugins) : `joueur:setSkin({ width, height, data })` donne au joueur un skin dessiné par le plugin, sans fichier. `data` a la même forme que celle de `joueur:getSkin()`. Un éditeur de personnage n'a plus à livrer une image par combinaison, et un plugin peut retoucher le skin d'un joueur. Voir [docs/PLUGINS.md](docs/PLUGINS.md).
 - **Ajouté** (plugins) : `joueur:setInputPermission(commande, permise)` et `joueur:hasInputPermission(commande)`, l'équivalent de `/inputpermission`. Un plugin bloque ou rend une commande du jeu d'un joueur : tourner la tête (`camera`), se déplacer, sauter, s'accroupir, monter, descendre… `setImmobile` le figeait sur place, mais le laissait tourner la tête, ce qui gâchait une cinématique ou un dialogue filmé. Voir [docs/PLUGINS.md](docs/PLUGINS.md).
 - **Corrigé** : un totem d'immortalité tenu en seconde main restait affiché dans la seconde main après avoir sauvé le joueur. La seconde main vidée n'était pas renvoyée au jeu (une seconde main vide n'était envoyée qu'après un `clear`) ; elle l'est maintenant après le totem.

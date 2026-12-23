@@ -5893,6 +5893,11 @@ function Tout:onPlayerChat(event)
     joueur:setSkin("roi")
   elseif fois == 4 then
     joueur:resetSkin()
+  elseif fois == 6 then
+    -- trois demandes d'affilée : une seule apparence à montrer
+    joueur:setSkin("roi")
+    joueur:setCape("rouge")
+    joueur:setSkin("roi", { slim = true })
   else
     -- dessiné par le plugin ; une image mal remplie est refusée sans rien changer
     assert(not pcall(joueur.setSkin, joueur, { width = 64, height = 64, data = "court" }))
@@ -6016,6 +6021,19 @@ server.registerEvents(Tout)
         c.recv_game(true);
     }
     assert!(drawn, "le skin dessiné n'arrive pas à l'autre joueur");
+    // 6. Plusieurs changements demandés d'affilée : un seul paquet de skin, le dernier état
+    say(&mut c, "six");
+    let mut sent = Vec::new();
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        let (id, body) = other.recv_game(true);
+        if id == 93 {
+            sent.push(body);
+        }
+        c.recv_game(true);
+    }
+    assert_eq!(sent.len(), 1, "un seul paquet de skin attendu");
+    assert!(has(&sent[0], b"geometry.humanoid.customSlim") && has(&sent[0], b"basalt.cape."));
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

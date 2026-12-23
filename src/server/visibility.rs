@@ -1225,7 +1225,18 @@ impl Server {
         }
         c.skin = next;
         self.plugin_skins_shown |= !reset;
-        self.skin_changed(addr);
+        if !self.looks_changed.contains(addr) {
+            self.looks_changed.push(*addr);
+        }
+    }
+
+    /// Montre les apparences que les plugins viennent de changer. Une fois par joueur, quand
+    /// toutes leurs demandes sont passées : un skin, une pièce retirée et une autre posée font
+    /// un seul paquet (le jeu refait tout le personnage à chaque paquet de skin).
+    pub(super) fn show_changed_looks(&mut self) {
+        for addr in std::mem::take(&mut self.looks_changed) {
+            self.skin_changed(&addr);
+        }
     }
 
     /// Montre aux joueurs qui le voient l'objet qu'un joueur tient en main, s'il a changé.
