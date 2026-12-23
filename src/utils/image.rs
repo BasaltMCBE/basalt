@@ -8,6 +8,7 @@ use super::inflate::inflate;
 const MAX_PIXELS: usize = 1 << 20;
 
 /// Une image décodée : quatre octets par point (rouge, vert, bleu, opacité), du haut vers le bas.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Image {
     pub w: usize,
     pub h: usize,

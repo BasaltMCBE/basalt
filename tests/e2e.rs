@@ -5891,8 +5891,13 @@ function Tout:onPlayerChat(event)
     joueur:setSkin("absent")
   elseif fois == 3 then
     joueur:setSkin("roi")
-  else
+  elseif fois == 4 then
     joueur:resetSkin()
+  else
+    -- dessiné par le plugin ; une image mal remplie est refusée sans rien changer
+    assert(not pcall(joueur.setSkin, joueur, { width = 64, height = 64, data = "court" }))
+    assert(not pcall(joueur.setSkin, joueur, { width = 32, height = 32, data = ("x"):rep(4096) }))
+    joueur:setSkin({ width = 64, height = 64, data = ("\200\0\7\255"):rep(4096) }, { slim = true })
   end
 end
 server.registerEvents(Tout)
@@ -5999,6 +6004,18 @@ server.registerEvents(Tout)
         c.recv_game(true);
     }
     assert!(removed, "l'ancienne apparence n'est pas retirée");
+    // 5. Skin dessiné par le plugin, sans fichier
+    say(&mut c, "cinq");
+    let mut drawn = false;
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < until && !drawn {
+        let (id, body) = other.recv_game(true);
+        drawn |= (id == 63 || id == 93)
+            && has(&body, b"geometry.humanoid.customSlim")
+            && has(&body, &[200u8, 0, 7, 255].repeat(64));
+        c.recv_game(true);
+    }
+    assert!(drawn, "le skin dessiné n'arrive pas à l'autre joueur");
     stop.store(true, Ordering::Relaxed);
     handle.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);

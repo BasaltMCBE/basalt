@@ -386,6 +386,8 @@ pub enum Action {
     /// sous-titre séparés par une tabulation ; apparition, maintien, disparition en ticks),
     /// `actionbar` (texte), `cleartitle`, `armor` (objet et son nom ; case de 0 à 3)
     PlayerFx(String, String, String, Vec<f64>),
+    /// joueur:setSkin(image) : (pseudo, image, bras fins)
+    PlayerSkin(String, crate::utils::image::Image, bool),
     /// Donne des objets à un joueur : (pseudo, nom de l'objet, quantité)
     PlayerGive(String, String, u16),
     /// joueur:setItemInHand : objet (vide : main vide), quantité
@@ -2258,6 +2260,24 @@ unsafe extern "C" fn l_pdo(l: L) -> c_int {
             _ => return bad_call(c, "joueur:teleport(x, y, z[, lacet, tangage])"),
         },
         "save" => c.actions.push(Action::PlayerSave(name)),
+        // joueur:setSkin({ width, height, data }) : tailles vérifiées côté Lua, relues ici
+        "skinimage" => {
+            let (w, h) = (
+                arg_num(c, l, 4).unwrap_or(0.0) as usize,
+                arg_num(c, l, 5).unwrap_or(0.0) as usize,
+            );
+            let rgba = arg_bytes(c, l, 3);
+            if w == 0 || w > 128 || h == 0 || h > 128 || rgba.len() != w * h * 4 {
+                return bad_call(c, "joueur:setSkin({ width, height, data })");
+            }
+            let image = crate::utils::image::Image {
+                w,
+                h,
+                rgba: rgba.to_vec(),
+            };
+            let slim = arg_num(c, l, 6) == Some(1.0);
+            c.actions.push(Action::PlayerSkin(name, image, slim))
+        }
         "particle" | "sound" | "title" | "actionbar" | "tip" | "cleartitle" | "armor" | "scale"
         | "sidebar" | "clearsidebar" | "bossbar" | "clearbossbar" | "skin" | "cape"
         | "resetskin" | "part" | "unpart" | "noparts" | "motion" | "hide" | "show" | "vanish"
