@@ -827,8 +827,20 @@ local function look_file(folder, name, usage)
   end
   return res .. "/" .. folder .. "/" .. name
 end
+-- Skin dessiné par le plugin, sans fichier : joueur:setSkin({ width = 64, height = 64, data = points }),
+-- où data a la forme de celle de joueur:getSkin() (4 octets RGBA par point, ligne par ligne).
 function Player:setSkin(name, options)
   if options ~= nil and type(options) ~= "table" then error("joueur:setSkin(nom, { slim = true })", 2) end
+  if type(name) == "table" then
+    local w, h, data = name.width, name.height, name.data
+    if not ((w == 64 and (h == 32 or h == 64)) or (w == 128 and h == 128)) then
+      error("joueur:setSkin(image) : width et height de 64 × 32, 64 × 64 ou 128 × 128", 2)
+    end
+    if type(data) ~= "string" or #data ~= w * h * 4 then
+      error("joueur:setSkin(image) : data de width × height × 4 octets attendu", 2)
+    end
+    return pdo(self.name, "skinimage", data, w, h, (options and options.slim) and 1 or 0)
+  end
   pdo(self.name, "skin", look_file("skins", name, "joueur:setSkin(nom)"), (options and options.slim) and 1 or 0)
 end
 function Player:setCape(name) pdo(self.name, "cape", look_file("capes", name, "joueur:setCape(nom)")) end

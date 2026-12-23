@@ -1,6 +1,7 @@
 //! Lien avec les plugins : actions demandées (`apply_actions`), événements envoyés et leur
 //! annulation, objets et blocs décrits en JSON, objets créés par les plugins.
 
+use super::visibility::Look;
 use super::*;
 
 impl Server {
@@ -304,6 +305,7 @@ impl Server {
                 | Action::PlayerGive(n, _, _)
                 | Action::PlayerHand(n, _, _)
                 | Action::PlayerCooldown(n, _, _)
+                | Action::PlayerSkin(n, _, _)
                 | Action::PlayerFx(n, _, _, _) => {
                     self.enter_player(n);
                     true
@@ -1105,6 +1107,11 @@ impl Server {
                 Action::PlayerFx(name, kind, text, n) => {
                     if let Some(addr) = self.addr_of(&name) {
                         self.player_fx(&addr, &kind, &text, &n);
+                    }
+                }
+                Action::PlayerSkin(name, image, slim) => {
+                    if let Some(addr) = self.addr_of(&name) {
+                        self.player_look(&addr, Look::Image(image, slim));
                     }
                 }
                 Action::PlayerSave(name) => {

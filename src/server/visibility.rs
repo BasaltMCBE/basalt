@@ -6,6 +6,20 @@ use super::*;
 /// Hauteur de la zone de coups d'un joueur couché comme à la nage (celle d'un nageur du jeu)
 const SWIM_HEIGHT: f32 = 0.6;
 
+/// Changement d'apparence demandé par un plugin (`joueur:setSkin`, `setCape`, `addSkinPart`…)
+pub(super) enum Look {
+    /// Skin d'un fichier du plugin (chemin sans extension), bras fins
+    Files(String, bool),
+    /// Skin dessiné par le plugin, bras fins
+    Image(crate::utils::image::Image, bool),
+    Cape(String),
+    Part(String),
+    Unpart(String),
+    NoParts,
+    /// Skin et cape de son jeu
+    Reset,
+}
+
 impl Server {
     /// Les pseudos que tout le monde a le droit de connaître : sans les joueurs qu'un plugin
     /// a rendus invisibles (`joueur:setVanished`), que `/list`, `/tell` et Query révélaient.
@@ -1096,88 +1110,15 @@ impl Server {
                     );
                 }
             }
-            "skin" | "cape" | "resetskin" | "part" | "unpart" | "noparts" => {
-                if self.plugin_skins_refused && kind != "resetskin" {
-                    return;
-                }
-                let Some(c) = self.clients.get_mut(addr) else {
-                    return;
-                };
-                let name = c.name.clone().unwrap_or_default();
-                // Ce que les plugins ont demandé pour ce joueur : un skin, une cape, des pièces.
-                // L'apparence montrée est refaite à partir de là ; si elle ne peut pas l'être
-                // (fichier absent, skin qui n'accepte pas de pièces), la demande est oubliée.
-                let before = (
-                    c.plugin_skin.clone(),
-                    c.plugin_cape.clone(),
-                    c.skin_parts.clone(),
-                );
-                match kind {
-                    "skin" => {
-                        let base = c
-                            .own_skin
-                            .as_deref()
-                            .cloned()
-                            .unwrap_or_else(crate::player::Skin::standard);
-                        match base.with_files(text, n.first() == Some(&1.0)) {
-                            Ok(skin) => c.plugin_skin = Some(Arc::new(skin)),
-                            Err(why) => return warn!("Skin de plugin pour {} : {}", name, why),
-                        }
-                    }
-                    "cape" => c.plugin_cape = Some(text.to_string()),
-                    "part" if c.skin_parts.iter().any(|p| p == text) => return,
-                    "part" if c.skin_parts.len() >= 8 => {
-                        return warn!("Pièce de skin pour {} : 8 pièces au plus", name)
-                    }
-                    "part" => c.skin_parts.push(text.to_string()),
-                    "unpart" => c.skin_parts.retain(|p| p != text),
-                    "noparts" => c.skin_parts.clear(),
-                    _ => {
-                        c.plugin_skin = None;
-                        c.plugin_cape = None;
-                        c.skin_parts.clear();
-                    }
-                }
-                let made: Result<Option<Arc<crate::player::Skin>>, String> = if c
-                    .plugin_skin
-                    .is_none()
-                    && c.plugin_cape.is_none()
-                    && c.skin_parts.is_empty()
-                {
-                    Ok(c.own_skin.clone())
-                } else {
-                    let base = c
-                        .plugin_skin
-                        .as_deref()
-                        .or(c.own_skin.as_deref())
-                        .cloned()
-                        .unwrap_or_else(crate::player::Skin::standard);
-                    let with_parts = if c.skin_parts.is_empty() {
-                        Ok(base)
-                    } else {
-                        base.with_parts(&c.skin_parts)
-                    };
-                    with_parts
-                        .and_then(|s| match &c.plugin_cape {
-                            Some(cape) => s.with_cape(cape),
-                            None => Ok(s),
-                        })
-                        .map(|s| Some(Arc::new(s)))
-                };
-                let next = match made {
-                    Ok(next) => next,
-                    Err(why) => {
-                        (c.plugin_skin, c.plugin_cape, c.skin_parts) = before;
-                        return warn!("Skin de plugin pour {} : {}", name, why);
-                    }
-                };
-                if c.skin == next {
-                    return;
-                }
-                c.skin = next;
-                self.plugin_skins_shown |= kind != "resetskin";
-                self.skin_changed(addr);
+            "skin" => {
+                let slim = n.first() == Some(&1.0);
+                self.player_look(addr, Look::Files(text.to_string(), slim))
             }
+            "cape" => self.player_look(addr, Look::Cape(text.to_string())),
+            "part" => self.player_look(addr, Look::Part(text.to_string())),
+            "unpart" => self.player_look(addr, Look::Unpart(text.to_string())),
+            "noparts" => self.player_look(addr, Look::NoParts),
+            "resetskin" => self.player_look(addr, Look::Reset),
             "armor" => {
                 let slot = n.first().map(|v| *v as usize).unwrap_or(0).min(3);
                 // (un objet inconnu laisse la pièce telle quelle ; vide : la case se vide)
@@ -1199,6 +1140,92 @@ impl Server {
             }
             _ => {}
         }
+    }
+
+    /// Change l'apparence d'un joueur pour un plugin, et la montre.
+    pub(super) fn player_look(&mut self, addr: &SocketAddr, look: Look) {
+        let reset = matches!(look, Look::Reset);
+        if self.plugin_skins_refused && !reset {
+            return;
+        }
+        let Some(c) = self.clients.get_mut(addr) else {
+            return;
+        };
+        let name = c.name.clone().unwrap_or_default();
+        // Ce que les plugins ont demandé pour ce joueur : un skin, une cape, des pièces.
+        // L'apparence montrée est refaite à partir de là ; si elle ne peut pas l'être
+        // (fichier absent, skin qui n'accepte pas de pièces), la demande est oubliée.
+        let before = (
+            c.plugin_skin.clone(),
+            c.plugin_cape.clone(),
+            c.skin_parts.clone(),
+        );
+        match look {
+            Look::Files(..) | Look::Image(..) => {
+                let base = c
+                    .own_skin
+                    .as_deref()
+                    .cloned()
+                    .unwrap_or_else(crate::player::Skin::standard);
+                let made = match look {
+                    Look::Files(path, slim) => base.with_files(&path, slim),
+                    Look::Image(image, slim) => base.with_image(image, slim),
+                    _ => return,
+                };
+                match made {
+                    Ok(skin) => c.plugin_skin = Some(Arc::new(skin)),
+                    Err(why) => return warn!("Skin de plugin pour {} : {}", name, why),
+                }
+            }
+            Look::Cape(cape) => c.plugin_cape = Some(cape),
+            Look::Part(p) if c.skin_parts.contains(&p) => return,
+            Look::Part(_) if c.skin_parts.len() >= 8 => {
+                return warn!("Pièce de skin pour {} : 8 pièces au plus", name)
+            }
+            Look::Part(part) => c.skin_parts.push(part),
+            Look::Unpart(part) => c.skin_parts.retain(|p| *p != part),
+            Look::NoParts => c.skin_parts.clear(),
+            Look::Reset => {
+                c.plugin_skin = None;
+                c.plugin_cape = None;
+                c.skin_parts.clear();
+            }
+        }
+        let made: Result<Option<Arc<crate::player::Skin>>, String> =
+            if c.plugin_skin.is_none() && c.plugin_cape.is_none() && c.skin_parts.is_empty() {
+                Ok(c.own_skin.clone())
+            } else {
+                let base = c
+                    .plugin_skin
+                    .as_deref()
+                    .or(c.own_skin.as_deref())
+                    .cloned()
+                    .unwrap_or_else(crate::player::Skin::standard);
+                let with_parts = if c.skin_parts.is_empty() {
+                    Ok(base)
+                } else {
+                    base.with_parts(&c.skin_parts)
+                };
+                with_parts
+                    .and_then(|s| match &c.plugin_cape {
+                        Some(cape) => s.with_cape(cape),
+                        None => Ok(s),
+                    })
+                    .map(|s| Some(Arc::new(s)))
+            };
+        let next = match made {
+            Ok(next) => next,
+            Err(why) => {
+                (c.plugin_skin, c.plugin_cape, c.skin_parts) = before;
+                return warn!("Skin de plugin pour {} : {}", name, why);
+            }
+        };
+        if c.skin == next {
+            return;
+        }
+        c.skin = next;
+        self.plugin_skins_shown |= !reset;
+        self.skin_changed(addr);
     }
 
     /// Montre aux joueurs qui le voient l'objet qu'un joueur tient en main, s'il a changé.
